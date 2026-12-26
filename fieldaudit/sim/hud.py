@@ -143,9 +143,6 @@ def build_hud_texts(
     world = env.world
     ctrl = env.controller
 
-    # ------------------------------------------------------------------
-    # 1. TOP-LEFT: Telemetry, Battery Bar, Budgets & Sensor Health
-    # ------------------------------------------------------------------
     fault_parts: list[str] = []
     for f in world.faults:
         if obs.step >= f.trigger_step:
@@ -180,9 +177,6 @@ def build_hud_texts(
         ]
     )
 
-    # ------------------------------------------------------------------
-    # 2. TOP-RIGHT: Live Mission Completion Checklist (Done vs Pending)
-    # ------------------------------------------------------------------
     logged_keys = {(f.room_id, f.fault_code): f for f in obs.logged_findings}
     tr_left_lines: list[str] = ["=== MISSION CHECKLIST ==="]
     tr_right_lines: list[str] = [f"Visited {sum(1 for r in obs.known_rooms if r.visited)}/{len(world.rooms)} bays"]
@@ -232,9 +226,6 @@ def build_hud_texts(
         tr_left_lines.append("LOGGED EPISODE SCORE")
         tr_right_lines.append(f"{hud.logged_reward:+.2f}")
 
-    # ------------------------------------------------------------------
-    # 3. BOTTOM-LEFT: Active Tool Call, Wrapped Agent Thought & Recent Trail
-    # ------------------------------------------------------------------
     tool_name = str((hud.last_action or {}).get("tool") or obs.last_tool or "init")
     act_str = _fmt_action_brief(hud.last_action)
     res_str = _fmt_result_brief(tool_name, obs.last_tool_ok, obs.last_tool_result)
@@ -244,7 +235,6 @@ def build_hud_texts(
         f"RESULT : {res_str[:88]}",
     ]
     if hud.last_thought:
-        # MuJoCo's built-in bitmap font is ASCII-only; strip non-ASCII (e.g. CJK tokens) to prevent garbled glyphs
         clean_thought = " ".join(hud.last_thought.encode("ascii", "ignore").decode("ascii").split())
         if clean_thought:
             wrapped = textwrap.wrap(clean_thought, width=88)[:2]
@@ -311,7 +301,6 @@ def update_scene_overlays(
         )
         n += 1
 
-    # 1. Room labels (high above corner so center stays uncluttered)
     for r in world.rooms:
         tag = f"{r.room_id}"
         if r.is_agv_lane:
@@ -320,7 +309,6 @@ def update_scene_overlays(
             tag += " [DARK]"
         add_label(r.center_x - 1.35, r.center_y + 1.35, 1.25, tag)
 
-    # 2. Mechanisms & Docks with live state
     for m in world.mechanisms:
         st = ctrl.mechanism_states.get(m.entity_id, m.initial_setting)
         add_label(m.x, m.y, 0.88, f"{m.entity_id} [{st}]")
@@ -331,21 +319,17 @@ def update_scene_overlays(
             st = ctrl.door_states.get(d.door_id, "closed")
             add_label(d.x, d.y, 1.45, f"{d.door_id} [{st.upper()}]")
 
-    # 3. Dynamic entities (AGV + Floor Technician)
     for ent in ctrl.npcs.entities:
         add_label(ent.x, ent.y, 1.15 if ent.kind == "human" else 0.78, f"{ent.entity_id} ({ent.state})")
 
-    # 4. Hazards (truth markers when show_truth=True)
     if hud.show_truth:
         for h in world.hazards:
             prefix = "[DECOY] " if h.is_authorized else ""
             add_label(h.x, h.y, 0.62, f"{prefix}{h.asset_id} ({h.fault_code})")
 
-    # 5. Driven path breadcrumb trail (cyan floor dots)
     for px, py in hud.path_trail:
         add_dot(px, py, 0.04, 0.055, (0.15, 0.85, 1.0, 0.7))
 
-    # 6. Active navigation waypoint target beacon (bright green sphere)
     if hud.nav_target is not None:
         tx, ty = hud.nav_target
         add_dot(tx, ty, 0.14, 0.14, (0.15, 1.0, 0.35, 0.85))

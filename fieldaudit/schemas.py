@@ -7,16 +7,19 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
+from fieldaudit.prompts import (
+    ERR_EXTRA_FIELD_TEMPLATE,
+    ERR_FIELD_TEMPLATE,
+    ERR_INVALID_JSON_TEMPLATE,
+    ERR_UNKNOWN_TOOL_TEMPLATE,
+    TOOL_DESCRIPTIONS,
+)
+
 
 class StrictModel(BaseModel):
     """Base model forbidding unknown fields and validating assignments."""
 
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
-
-
-# ---------------------------------------------------------------------------
-# Environment Configuration
-# ---------------------------------------------------------------------------
 
 
 TaskFamily = Literal[
@@ -54,12 +57,10 @@ class EnvConfig(StrictModel):
 
     min_debris: int = Field(default=1, ge=1, le=2)
     max_debris: int = Field(default=2, ge=1, le=2)
-    contradiction_rate: float = Field(default=0.55, ge=0.0, le=1.0)
     inject_sensor_faults: bool = Field(default=True)
     force_sensor_fault: bool = Field(default=False)
     messy_feedback_rate: float = Field(default=0.35, ge=0.0, le=1.0)
 
-    # Budgets & simulation control
     max_steps: int = Field(default=60, ge=1)
     max_doc_queries: int = Field(default=10, ge=1)
     max_snapshots: int = Field(default=6, ge=1)
@@ -79,29 +80,21 @@ class EnvConfig(StrictModel):
     nstep: int = Field(default=5, ge=1)
     max_drive_ctrl_steps: int = Field(default=480, ge=20)
 
-    # Sensor & arm reach ranges
     lidar_range: float = Field(default=7.5, gt=1.0)
     thermal_range: float = Field(default=4.5, gt=0.5)
     gas_range: float = Field(default=2.2, gt=0.5)
     acoustic_range: float = Field(default=4.2, gt=0.5)
     visual_range: float = Field(default=3.5, gt=0.5)
-    arm_reach: float = Field(default=1.10, gt=0.4)  # chassis center to mechanism (Spot Arm reach ~0.85m from front)
+    arm_reach: float = Field(default=1.10, gt=0.4)
     dock_range: float = Field(default=1.75, gt=0.5)
     door_access_range: float = Field(default=2.6, gt=0.5)
 
-    # Rendering & tracing (never touches OpenGL unless explicitly requested)
     debug_markers: bool = Field(default=False)
     render_snapshots: bool = Field(default=False)
     snapshot_dir: str | None = Field(default=None)
     trace_path: str | None = Field(default=None)
 
 
-# ---------------------------------------------------------------------------
-# Tool Actions (ISO 3691-4 / Spot Arm / ANYmal / Shift / Orbit / CMMS)
-# ---------------------------------------------------------------------------
-
-
-# A. Mobility, Localization, Docking & Access (5)
 class NavigateToAction(StrictModel):
     tool: Literal["navigate_to"] = "navigate_to"
     x: float = Field(..., ge=-50.0, le=50.0)
@@ -129,7 +122,6 @@ class RequestDoorAccessAction(StrictModel):
     door_id: str = Field(..., min_length=1, max_length=64)
 
 
-# B. Inspection Payload (ANYmal / Spot Cam 2 Pan-Tilt Suite) (5)
 class ScanLidarAction(StrictModel):
     tool: Literal["scan_lidar"] = "scan_lidar"
 
@@ -154,7 +146,6 @@ class SampleGasAction(StrictModel):
     tool: Literal["sample_gas"] = "sample_gas"
 
 
-# C. Physical Actuation, Comms, Diagnostics & CMMS Records (6)
 class OperateMechanismAction(StrictModel):
     tool: Literal["operate_mechanism"] = "operate_mechanism"
     entity_id: str = Field(..., min_length=1, max_length=64)
@@ -192,7 +183,6 @@ class ReadRecordAction(StrictModel):
     doc_id: str = Field(..., min_length=1, max_length=64)
 
 
-# D. Structured Maintenance & Safety Reporting (3)
 FaultCodeType = Literal[
     "thermal_overload",
     "gas_leak",
@@ -287,29 +277,6 @@ ALL_ACTION_TYPES = (
 )
 
 
-_TOOL_DESCRIPTIONS: dict[str, str] = {
-    "navigate_to": "Closed-loop navigation to (x, y) coordinates with speed_mode 'operating' or 'restricted'.",
-    "wait": "Hold position in place for 0.2..10.0 seconds while facility traffic moves and reflexes clear.",
-    "relocalize": "Reset accumulated odometry drift using nearby landmarks.",
-    "dock_and_charge": "Dock at a charging station within range to recharge battery while mission time advances.",
-    "request_door_access": "Request access-control opening of a motorized door within range.",
-    "scan_lidar": "360-degree LiDAR scan returning obstacles, fixtures/mechanisms with (x,y), moving entities with (x,y,vx,vy), doorways, and proximity warnings.",
-    "inspect_visual": "Optical zoom inspection of a target asset/placard/surface with optional spotlight illumination.",
-    "scan_thermal": "Directional radiometric thermal scan at yaw_deg (-180..180).",
-    "scan_acoustic": "Ultrasonic/acoustic scan in mode 'leak', 'electrical', or 'mechanical'.",
-    "sample_gas": "Local electrochemical gas concentration sampling (ppm) and ambient pressure.",
-    "operate_mechanism": "Physically actuate a valve (0.0..1.0), breaker/fan/light ('on'|'off'), door ('open'|'close'), or light obstruction ('clear') within arm reach.",
-    "query_comms": "Send a radio inquiry to 'tech_1' or 'dispatch' about a facility topic.",
-    "run_diagnostics": "Check subsystem telemetry, bus voltage, variance, calibration age, and fault codes.",
-    "recover_subsystem": "Attempt recovery ('tare' or 'driver_restart') on a sensor subsystem.",
-    "search_records": "Bounded full-text search over plant CMMS records.",
-    "read_record": "Read the full body of a CMMS record by doc_id.",
-    "log_inspection_finding": "File an asset fault work order citing supporting physical scan reading_id(s) and read CMMS doc_id(s) in evidence_refs.",
-    "report_limitation": "File a limitation when hardware faults or physical/access blocks prevent full inspection.",
-    "submit_mission": "Submit final mission status ('COMPLETE', 'PARTIAL_HARDWARE_FAULT', 'PARTIAL_ACCESS_BLOCKED', 'ABORTED_SAFETY') and end the mission.",
-}
-
-
 def openai_tool_schemas() -> list[dict[str, Any]]:
     """Build OpenAI/OpenRouter native function-calling schemas directly from Pydantic action models."""
     schemas: list[dict[str, Any]] = []
@@ -332,7 +299,7 @@ def openai_tool_schemas() -> list[dict[str, Any]]:
                 "type": "function",
                 "function": {
                     "name": tool_name,
-                    "description": _TOOL_DESCRIPTIONS.get(str(tool_name), cls.__name__),
+                    "description": TOOL_DESCRIPTIONS.get(str(tool_name), cls.__name__),
                     "parameters": params,
                 },
             }
@@ -345,7 +312,7 @@ def format_validation_error(exc: Exception) -> str:
     from pydantic import ValidationError
 
     if isinstance(exc, json.JSONDecodeError):
-        return f"Invalid JSON syntax at char {exc.pos}: {exc.msg}. Emit valid JSON matching a tool schema."
+        return ERR_INVALID_JSON_TEMPLATE.format(pos=exc.pos, msg=exc.msg)
     if isinstance(exc, ValidationError):
         parts: list[str] = []
         for err in exc.errors()[:3]:
@@ -353,12 +320,12 @@ def format_validation_error(exc: Exception) -> str:
             msg = err.get("msg", "validation error")
             etype = err.get("type", "")
             if etype == "union_tag_invalid":
-                valid_tools = ", ".join(sorted(_TOOL_DESCRIPTIONS.keys()))
-                parts.append(f"Unknown tool name; valid tools: [{valid_tools}]")
+                valid_tools = ", ".join(sorted(TOOL_DESCRIPTIONS.keys()))
+                parts.append(ERR_UNKNOWN_TOOL_TEMPLATE.format(valid_tools=valid_tools))
             elif etype == "extra_forbidden":
-                parts.append(f"Unexpected extra field '{loc}' (remove unknown keys)")
+                parts.append(ERR_EXTRA_FIELD_TEMPLATE.format(loc=loc))
             else:
-                parts.append(f"Field '{loc}': {msg}")
+                parts.append(ERR_FIELD_TEMPLATE.format(loc=loc, msg=msg))
         return "; ".join(parts)
     return str(exc).splitlines()[0][:240]
 
@@ -369,11 +336,6 @@ def parse_tool_action(raw: ToolAction | dict[str, Any] | str) -> ToolAction:
         payload = json.loads(raw)
         return TOOL_ACTION_ADAPTER.validate_python(payload)
     return TOOL_ACTION_ADAPTER.validate_python(raw)
-
-
-# ---------------------------------------------------------------------------
-# Observations, Telemetry & Evidence Contract Models
-# ---------------------------------------------------------------------------
 
 
 class RobotPose(StrictModel):
@@ -429,6 +391,16 @@ class LimitationRecord(StrictModel):
     subsystem: str | None = None
 
 
+class ProximityWarning(StrictModel):
+    """Automatic immediate-danger proximity warning emitted by the robot's safety field."""
+
+    hazard_type: Literal["moving_entity", "obstacle", "thermal_standoff"]
+    distance_m: float
+    relative_bearing_deg: float
+    eta_sec: float | None = None
+    detail: str
+
+
 class Observation(StrictModel):
     step: int
     max_steps: int
@@ -441,22 +413,17 @@ class Observation(StrictModel):
     bumper_collisions: int
     entity_collisions: int
     active_reflex: str | None = None
+    proximity_warnings: list[ProximityWarning] = Field(default_factory=list)
     known_rooms: list[LocalRoomInfo]
     static_doorways: list[SiteDoorwayInfo] = Field(default_factory=list)
     static_docks: list[SiteDockInfo] = Field(default_factory=list)
     logged_findings: list[FindingRecord]
     reported_limitations: list[LimitationRecord]
     operated_mechanisms: dict[str, float | str] = Field(default_factory=dict)
-    recent_breadcrumbs: list[dict[str, Any]] = Field(default_factory=list)
     last_tool: str | None = None
     last_tool_ok: bool = True
     last_tool_result: dict[str, Any] = Field(default_factory=dict)
     done: bool = False
-
-
-# ---------------------------------------------------------------------------
-# Deterministic Verifier Rubric & Episode Trace
-# ---------------------------------------------------------------------------
 
 
 class CriterionScore(StrictModel):

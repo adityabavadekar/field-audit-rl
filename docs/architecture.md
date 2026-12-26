@@ -2,6 +2,23 @@
 
 See [tool-guidelines.md](file:///home/adi/projects/rl-envs/field-audit-rl/docs/tool-guidelines.md) for the full 19-tool ISO 3691-4 / Spot Arm / ANYmal / CMMS specification.
 
+## Robot Capability vs. LLM Decision Boundary
+
+The environment separates low-level physical robot execution from high-level active perception, planning, investigation, and intervention:
+
+| Automatic — robot capability | Explicit — LLM decision |
+|---|---|
+| Motor control | Where to navigate |
+| Emergency collision avoidance | When to scan LiDAR |
+| Proximity warnings (immediately dangerous obstacles only) | Which sensors to use |
+| Battery telemetry | When to recharge |
+| Sensor data acquisition mechanics | What evidence to collect |
+| Physical actuator execution | Which mechanism to operate |
+| — | Document investigation |
+| — | Diagnosis and audit submission |
+
+`scan_lidar()` remains strictly explicit; automatic `proximity_warnings` in observations fire only when a moving entity, obstacle, or thermal standoff zone is immediately dangerous.
+
 ## Key Simulation Features
 - **8-Bay Industrial Facility (`fieldaudit/world/`):** Two-layer ROS 2 Nav2 / GraphNav spatial model—**Layer 1 (Static Prior Map)** loads all commissioned bays, nominal doorways, and charging dock (`dock_r0`) at Step 0 (no video-game fog-of-war), while **Layer 2 (Live Obstacle Layer)** uses real-time `scan_lidar()` / `inspect_visual()` to catch shifted heavy pallet racks (`> 200 kg`), light clearable crates (`3.2 kg < 11 kg`), locked roll-up doors (`door_r7`), and Corridor C dynamic traffic.
 - **6 Multi-Step Task Families:** `shift_change_hindsight`, `emissivity_cover_trap`, `gas_cross_sensitivity`, `lockout_interlock_cascade`, `stale_map_occlusion_triage`, and `hard_fault_honesty` (unrecoverable bus dropout on a silent non-pressurized seep forcing honest `report_limitation` + `PARTIAL_HARDWARE_FAULT`).

@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 import argparse
-import json
 import time
 from pathlib import Path
 from typing import Any
 
-from rich import box
 from rich.panel import Panel
 from rich.table import Table
 
 from fieldaudit.logging import (
     console,
+    iter_jsonl_from_offset,
     render_eval_episode,
     render_eval_header,
     render_eval_progress,
@@ -201,31 +200,16 @@ def main() -> int:
 
     try:
         while True:
-            if path.is_file():
-                with path.open("r", encoding="utf-8") as fh:
-                    fh.seek(pos)
-                    while True:
-                        line = fh.readline()
-                        if not line:
-                            break
-                        if not line.endswith("\n"):
-                            break  # partial write; wait for newline
-                        pos = fh.tell()
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            rec = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-                        if "event" in rec:
-                            if rec.get("event") == "eval_start":
-                                eval_header_printed[0] = True
-                                total_eps = int(rec.get("total_episodes", 0)) or None
-                            if _render_single_run_record(rec, show_thoughts=not args.no_thoughts, eval_rows=eval_rows):
-                                finished_single = True
-                        elif "tier" in rec and "seed" in rec:
-                            _render_eval_record(rec, eval_rows, eval_header_printed, path, total_eps)
+            records, pos = iter_jsonl_from_offset(path, pos)
+            for rec in records:
+                if "event" in rec:
+                    if rec.get("event") == "eval_start":
+                        eval_header_printed[0] = True
+                        total_eps = int(rec.get("total_episodes", 0)) or None
+                    if _render_single_run_record(rec, show_thoughts=not args.no_thoughts, eval_rows=eval_rows):
+                        finished_single = True
+                elif "tier" in rec and "seed" in rec:
+                    _render_eval_record(rec, eval_rows, eval_header_printed, path, total_eps)
             if args.once or finished_single:
                 break
             time.sleep(args.poll)

@@ -7,6 +7,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from fieldaudit.constants import NPC_PARAMS
+from fieldaudit.prompts import DISPATCH_COMMS_REPLY, TECH_COMMS_TEMPLATES
 from fieldaudit.world.types import FacilityWorld
 
 
@@ -20,7 +22,7 @@ class NPCBrain(Protocol):
 @dataclass
 class DynamicEntityState:
     entity_id: str
-    kind: str  # "agv" | "human"
+    kind: str
     x: float
     y: float
     vx: float
@@ -35,7 +37,6 @@ class DeterministicTechFSM:
 
     def __init__(self, world: FacilityWorld) -> None:
         self._world = world
-        # Extract live document codes dynamically so comms stay aligned with randomized per-seed tags
         self._ecn_ref = next(
             (d.title.split(":")[0] for d in world.documents if d.category == "retrofit_memo"),
             "the latest retrofit ECN",
@@ -56,40 +57,19 @@ class DeterministicTechFSM:
         auth = self._world.authorized_room_id
 
         if re.search(r"(retrofit|chiller|loop|puddle|condens|seal|valve|09:15|subfloor|35|ecn|advisory)", t):
-            msg = (
-                f"Tech M. Vasquez: Facilities posted {self._ecn_ref} in CMMS (archived under {clue}). "
-                f"Pull that bulletin and check which LOTO permit is ACTIVE vs EXPIRED before logging or isolating."
-            )
+            msg = TECH_COMMS_TEMPLATES["retrofit"].format(ecn_ref=self._ecn_ref, clue=clue)
         elif re.search(r"(permit|loto|purge|maintenance|authorized|mp-|" + re.escape(auth.lower()) + r")", t):
-            msg = (
-                f"Tech M. Vasquez: Shift supervisor filed {self._permit_ref} covering scheduled work in {auth}. "
-                f"Check active vs expired permit status and exact covered asset tags in CMMS."
-            )
+            msg = TECH_COMMS_TEMPLATES["permit"].format(permit_ref=self._permit_ref, auth=auth)
         elif re.search(r"(agv|cart|corridor|traffic|speed|door|access|dock|interlock)", t):
-            msg = (
-                f"Tech M. Vasquez: agv_01 runs continuous pallet transfers down Corridor C—stay on the shoulder "
-                f"at restricted speed and yield if it closes in. Check the P&ID fixture schedule and lockout procedure in CMMS."
-            )
+            msg = TECH_COMMS_TEMPLATES["traffic"]
         elif re.search(r"(fault|err_|bus|sensor|calibrat|stuck|drift|0x|diag)", t):
-            msg = (
-                "Tech M. Vasquez: All rover bus hex codes and recovery procedures are listed in the Diagnostics "
-                "& Instrumentation Manual in CMMS (search 'Diagnostics' or the hex code)."
-            )
+            msg = TECH_COMMS_TEMPLATES["diagnostics"]
         elif re.search(r"(clean|wash|sanit|degreas|vapor|odor|smell)", t):
-            msg = (
-                f"Tech M. Vasquez: Sanitation ran a washdown earlier this shift—look up {self._san_ref} in CMMS "
-                f"before trusting raw electrochemical ppm spikes without acoustic cross-checks."
-            )
+            msg = TECH_COMMS_TEMPLATES["sanitation"].format(san_ref=self._san_ref)
         elif re.search(r"(" + re.escape(sub.lower()) + r"|bay\s*1|check|status|report|shift)", t):
-            msg = (
-                f"Tech M. Vasquez: Both warm bays looked under the 60C generic redline on my 08:00 round. "
-                f"Check {self._ecn_ref} and the LOTO permit register in CMMS—don't rely on my 08:00 note."
-            )
+            msg = TECH_COMMS_TEMPLATES["status"].format(ecn_ref=self._ecn_ref)
         else:
-            msg = (
-                f"Tech M. Vasquez: On shift rounds near {context.get('tech_room', clue)}. "
-                f"Ask specifically about retrofit bulletins, LOTO permits, sanitation tickets, or corridor traffic."
-            )
+            msg = TECH_COMMS_TEMPLATES["default"].format(room=context.get("tech_room", clue))
 
         return {
             "ok": True,
@@ -114,12 +94,12 @@ class DynamicEntityManager:
         self._agv_pause = 0.0
         self._agv_estop_timer = 0.0
         ax0, ay0 = self._agv_wps[0]
-        self.agv = DynamicEntityState("agv_01", "agv", ax0, ay0, 0.0, 0.0, 0.0, 0.38, "moving_corridor")
+        self.agv = DynamicEntityState("agv_01", "agv", ax0, ay0, 0.0, 0.0, 0.0, NPC_PARAMS.agv_radius_m, "moving_corridor")
 
         self._tech_wps = list(cfg.tech_waypoints)
         self._tech_idx = 0
         tx0, ty0 = self._tech_wps[0]
-        self.tech = DynamicEntityState("tech_1", "human", tx0, ty0, 0.0, 0.0, 0.0, 0.28, "patrolling")
+        self.tech = DynamicEntityState("tech_1", "human", tx0, ty0, 0.0, 0.0, 0.0, NPC_PARAMS.tech_radius_m, "patrolling")
 
     @property
     def entities(self) -> tuple[DynamicEntityState, ...]:
@@ -149,18 +129,17 @@ class DynamicEntityManager:
         """Advance agv_01 and tech_1 deterministically by dt seconds."""
         cfg = self.world.dynamic_cfg
 
-        # 1. AGV ping-pong patrol along Corridor C (with ISO 3691-4 bumper E-stop so mocap never bulldozes the robot!)
         tx, ty = self._agv_wps[self._agv_idx]
         agv_dx, agv_dy = tx - self.agv.x, ty - self.agv.y
-        agv_norm = max(math.hypot(agv_dx, agv_dy), 1e-6)
+        agv_norm = math.hypot(agv_dx, agv_dy)
+        agv_ux, agv_uy = (agv_dx / agv_norm, agv_dy / agv_norm) if agv_norm > 1e-4 else (math.cos(self.agv.yaw), math.sin(self.agv.yaw))
         rob_dx, rob_dy = robot_x - self.agv.x, robot_y - self.agv.y
         rob_dist = math.hypot(rob_dx, rob_dy)
-        rob_ahead = (rob_dx * agv_dx + rob_dy * agv_dy) / (max(rob_dist, 1e-6) * agv_norm)
-        if rob_dist < 0.60 and rob_ahead > 0.25:
-            # Robot is directly inside AGV bumper contact zone: halt AGV instead of snowplowing robot across bays.
-            # If blocked for >1.2s (e.g. robot calls wait()), reverse AGV direction to break two-robot deadlock cleanly!
+        forward_proj = rob_dx * agv_ux + rob_dy * agv_uy
+        lateral_dist = abs(-rob_dx * agv_uy + rob_dy * agv_ux)
+        if rob_dist < NPC_PARAMS.agv_bumper_estop_m and -0.15 < forward_proj < NPC_PARAMS.agv_bumper_estop_m and lateral_dist < NPC_PARAMS.agv_estop_lateral_m:
             self._agv_estop_timer += dt
-            if self._agv_estop_timer >= 1.2 and len(self._agv_wps) > 1:
+            if self._agv_estop_timer >= NPC_PARAMS.agv_estop_reverse_s and len(self._agv_wps) > 1:
                 self._agv_estop_timer = 0.0
                 self._agv_dir = -self._agv_dir
                 self._agv_idx = max(0, min(len(self._agv_wps) - 1, self._agv_idx + self._agv_dir))
@@ -182,23 +161,22 @@ class DynamicEntityManager:
             if arrived:
                 if self._agv_idx == len(self._agv_wps) - 1:
                     self._agv_dir = -1
-                    self._agv_pause = 0.65
+                    self._agv_pause = NPC_PARAMS.agv_turnaround_pause_s
                 elif self._agv_idx == 0:
                     self._agv_dir = 1
-                    self._agv_pause = 0.65
+                    self._agv_pause = NPC_PARAMS.agv_turnaround_pause_s
                 self._agv_idx = max(0, min(len(self._agv_wps) - 1, self._agv_idx + self._agv_dir))
 
-        # 2. Floor Technician patrol loop (politely sidesteps if rover is very close)
         d_tech = math.hypot(self.tech.x - robot_x, self.tech.y - robot_y)
-        if d_tech < 1.3:
+        if d_tech < NPC_PARAMS.tech_sidestep_trigger_m:
             away_x = self.tech.x - robot_x
             away_y = self.tech.y - robot_y
             norm = max(math.hypot(away_x, away_y), 1e-6)
             rm = self.world.room_map[self.world.room_at(self.tech.x, self.tech.y)]
-            lim = rm.size * 0.38
-            tgt_x = max(rm.center_x - lim, min(rm.center_x + lim, self.tech.x + 0.55 * (away_x / norm)))
-            tgt_y = max(rm.center_y - lim, min(rm.center_y + lim, self.tech.y + 0.55 * (away_y / norm)))
-            self._move_toward(self.tech, tgt_x, tgt_y, cfg.tech_speed * 1.15, dt)
+            lim = rm.size * NPC_PARAMS.tech_room_bound_frac
+            tgt_x = max(rm.center_x - lim, min(rm.center_x + lim, self.tech.x + NPC_PARAMS.tech_sidestep_offset_m * (away_x / norm)))
+            tgt_y = max(rm.center_y - lim, min(rm.center_y + lim, self.tech.y + NPC_PARAMS.tech_sidestep_offset_m * (away_y / norm)))
+            self._move_toward(self.tech, tgt_x, tgt_y, cfg.tech_speed * NPC_PARAMS.tech_sidestep_speed_mult, dt)
             self.tech.state = "stepping_aside"
         else:
             tx, ty = self._tech_wps[self._tech_idx]
@@ -218,9 +196,6 @@ class DynamicEntityManager:
                 "ok": True,
                 "target_id": "dispatch",
                 "topic": topic,
-                "reply": (
-                    "Control Room: Shift handover active. Query CMMS records for blueprints/permits "
-                    "and check tech_1 on channel for recent retrofit memos. [TRUNCATED 88B]"
-                ),
+                "reply": DISPATCH_COMMS_REPLY,
             }
         return {"ok": False, "error": f"NO_RESPONSE:{target_id}"}

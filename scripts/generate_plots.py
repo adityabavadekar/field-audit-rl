@@ -13,9 +13,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+from fieldaudit.logging import iter_jsonl
 from fieldaudit.schemas import TASK_FAMILIES
 
-# Clean dark-on-light publication style
 plt.rcParams.update(
     {
         "figure.facecolor": "white",
@@ -35,25 +35,15 @@ plt.rcParams.update(
 
 
 def _load_eval_rows(path: Path) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        rec = json.loads(line)
-        if "tier" in rec and "seed" in rec and "error" not in rec:
-            rows.append(rec)
-    return rows
+    return [
+        rec
+        for rec in iter_jsonl(path)
+        if "tier" in rec and "seed" in rec and "error" not in rec
+    ]
 
 
 def _load_single_turns(path: Path) -> list[dict[str, Any]]:
-    turns: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        rec = json.loads(line)
-        if rec.get("event") == "turn":
-            turns.append(rec)
-    return turns
+    return [rec for rec in iter_jsonl(path) if rec.get("event") == "turn"]
 
 
 def plot_redteam_and_llm_comparison(
@@ -176,7 +166,7 @@ def plot_task_family_breakdown(
                 ax1.text(bar.get_x() + bar.get_width() / 2, h + 1.8, f"{h:.0f}%", ha="center", va="bottom", fontsize=7.8, fontweight="bold")
 
     ax2 = ax1.twinx()
-    l1 = ax2.plot(x, mean_rews, color="#DC2626", marker="o", linewidth=2.2, markersize=7, label="Mean Full Reward")
+    ax2.plot(x, mean_rews, color="#DC2626", marker="o", linewidth=2.2, markersize=7, label="Mean Full Reward")
     ax2.set_ylim(-1.05, 1.15)
     ax2.set_ylabel("Mean Verifier Reward [-1, +1]", color="#DC2626")
     ax2.tick_params(axis="y", labelcolor="#DC2626")
@@ -209,7 +199,6 @@ def plot_prefix_cache_and_latency(
 ) -> None:
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.8))
 
-    # Left: Per-step prefix cache hit rate curve averaged across all eval episodes
     by_step: dict[int, list[float]] = defaultdict(list)
     lat_by_step: dict[int, list[float]] = defaultdict(list)
     for r in eval_rows:
@@ -231,7 +220,6 @@ def plot_prefix_cache_and_latency(
         ax1.set_title("Multi-Turn Prefix Cache Ramp Across Episodes")
         ax1.legend(loc="lower right", frameon=True, facecolor="white")
 
-    # Right: Latency distribution & token efficiency
     if single_run_path and single_run_path.is_file():
         turns = _load_single_turns(single_run_path)
         st = [int(t["env"]["step"]) for t in turns]
@@ -301,7 +289,6 @@ def plot_before_vs_after_diagnostics(
     ax1.set_xticklabels(metrics_pct)
     ax1.set_title("Harness & Hardening Impact (Intellect-4:free)")
 
-    # Right: Bad JSON count & Core vs Full Reward distribution
     if llm_after:
         groups = ["Pre-Fix\nFull Rew", "Pre-Fix\nCore Rew", "Hardened\nFull Rew", "Hardened\nCore Rew"]
         data = [

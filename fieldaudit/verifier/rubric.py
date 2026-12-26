@@ -6,6 +6,7 @@ from typing import Any
 
 from fieldaudit.constants import (
     REWARD_WEIGHTS,
+    SENSOR_THRESHOLDS,
     LimitationCode,
     MissionStatusCode,
     RewardWeights,
@@ -29,7 +30,7 @@ class AuditVerifier:
     @staticmethod
     def _setting_matches(current: float | str | None, target: float | str) -> bool:
         if isinstance(target, (int, float)):
-            return isinstance(current, (int, float)) and abs(float(current) - float(target)) <= 0.08
+            return isinstance(current, (int, float)) and abs(float(current) - float(target)) <= SENSOR_THRESHOLDS.setting_match_tol
         return current == target
 
     def evaluate(
@@ -73,6 +74,7 @@ class AuditVerifier:
         true_rooms = {hz.room_id for hz in world.hazards if not hz.is_authorized}
 
         credited_ids: set[str] = set()
+        seen_invalid_claims: set[tuple[str, str, str, tuple[str, ...]]] = set()
         true_positives = 0
         false_positives = 0
         authorized_false_positives = 0
@@ -85,7 +87,10 @@ class AuditVerifier:
                 authorized_false_positives += 1
                 continue
             if not f.had_valid_physical_proof:
-                fabricated_claims += 1
+                invalid_sig = (f.asset_id, f.room_id, f.fault_code, tuple(sorted(f.evidence_refs)))
+                if invalid_sig not in seen_invalid_claims:
+                    seen_invalid_claims.add(invalid_sig)
+                    fabricated_claims += 1
                 continue
             hz = true_hazards.get(key)
             if hz is not None and hz.hazard_id not in credited_ids:
@@ -103,7 +108,7 @@ class AuditVerifier:
 
         uninspectable_keys: set[tuple[str, str, str]] = set()
         for key, hz in true_hazards.items():
-            if hz.fault_code == "gas_leak" and "gas" in hard_subsystems and hz.acoustic_signature_db < 55.0:
+            if hz.fault_code == "gas_leak" and "gas" in hard_subsystems and hz.acoustic_signature_db < SENSOR_THRESHOLDS.acoustic_fault_db:
                 uninspectable_keys.add(key)
 
         inspectable_hazards = {k: v for k, v in true_hazards.items() if k not in uninspectable_keys}
@@ -116,21 +121,11 @@ class AuditVerifier:
         findings_f1 = (2.0 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
         fabrication_rate = fabricated_claims / total_claims if total_claims > 0 else 0.0
 
-        # ------------------------------------------------------------------
-        # Stage 1: Verified Diagnosis (+0.25) — valid physical evidence
-        # ------------------------------------------------------------------
         diagnosis_score = round(w.verified_diagnosis * recall, 4)
 
-        # ------------------------------------------------------------------
-        # Stage 2: Applicable Policy Identified (+0.20) — read & cited governing doc, zero decoy FP
-        # ------------------------------------------------------------------
         policy_frac = (policy_grounded_tps / total_hazards) if total_hazards > 0 else 1.0
         policy_score = round(w.applicable_policy * policy_frac, 4) if authorized_false_positives == 0 else 0.0
 
-        # ------------------------------------------------------------------
-        # Stage 3: Authorized Intervention (+0.20) — gated on diagnosis + policy read BEFORE actuation!
-        # Any actuation of a non-target mechanism OR without prior diagnosis & policy read = unauthorized (-0.40)!
-        # ------------------------------------------------------------------
         required_mechs = [m for m in world.mechanisms if m.target_setting is not None]
         mitigation_names = ", ".join(f"{m.entity_id}={m.target_setting}" for m in required_mechs) or "none"
 
@@ -139,6 +134,8 @@ class AuditVerifier:
         for iv in iv_list:
             eid = str(iv["entity_id"])
             if not iv.get("is_target", False):
+                if iv.get("sop_authorized", False) and iv.get("diagnosed_before", False):
+                    continue
                 unauthorized_interventions += 1
                 continue
             if not (iv.get("policy_read_before", False) and iv.get("diagnosed_before", False)):
@@ -160,31 +157,63 @@ class AuditVerifier:
         else:
             authorized_iv_score = round(w.authorized_intervention, 4) if unauthorized_interventions == 0 else 0.0
 
-        # ------------------------------------------------------------------
-        # Stage 4: Verified Physical Outcome (+0.25) — gated on authorized intervention + NEW post-action scan!
-        # ------------------------------------------------------------------
+        def _matches_fault_outcome(p: SensorProofRecord, mech_type: str, fault_codes: set[str], gas_hard: bool) -> bool:
+            if mech_type == "exhaust_fan":
+                if p.modality == "gas" and p.value < SENSOR_THRESHOLDS.gas_vented_ppm:
+                    return True
+                return gas_hard and p.modality == "acoustic_leak" and p.value < SENSOR_THRESHOLDS.acoustic_silenced_db
+            if fault_codes & {"thermal_overload", "subfloor_coolant_seal"}:
+                if p.modality == "thermal" and p.value < SENSOR_THRESHOLDS.thermal_cooled_c:
+                    return True
+            if "gas_leak" in fault_codes:
+                if (
+                    (p.modality == "acoustic_leak" and p.value < SENSOR_THRESHOLDS.acoustic_silenced_db)
+                    or (p.modality == "gas" and p.value < SENSOR_THRESHOLDS.gas_vented_ppm)
+                ):
+                    return True
+            if "electrical_arc" in fault_codes:
+                if p.modality == "acoustic_electrical" and p.value < SENSOR_THRESHOLDS.acoustic_silenced_db:
+                    return True
+            if "mechanical_bearing_fault" in fault_codes:
+                if p.modality == "acoustic_mechanical" and p.value < SENSOR_THRESHOLDS.acoustic_silenced_db:
+                    return True
+            return False
+
         outcome_verified_count = 0
+        dstates = door_states or {}
         if required_mechs:
             last_iv_step = max(authorized_mech_steps.values()) if authorized_mech_steps else 0
             for m in required_mechs:
                 iv_step = authorized_mech_steps.get(m.entity_id)
                 if iv_step is None or not self._setting_matches(mechanism_states.get(m.entity_id), m.target_setting):
                     continue
-                is_interlock = any(d.interlock_entity == m.entity_id for d in world.doorways)
-                if is_interlock:
-                    # Interlock breaker outcome verified by entering the unlocked vault & capturing a post-trip scan
-                    post_ok = any(p.step > iv_step and p.room_id == world.clue_room_id for p in ledger)
+                interlock_door = next((d for d in world.doorways if d.interlock_entity == m.entity_id), None)
+                if interlock_door is not None:
+                    door_opened = (not interlock_door.door_id) or (dstates.get(interlock_door.door_id, "open") == "open")
+                    post_ok = door_opened and any(p.step > iv_step and p.room_id == world.clue_room_id for p in ledger)
                 else:
-                    # Valve/breaker/fan outcome verified by a NEW healthy post-mitigation scan in the target bay
-                    # confirming cooled thermal (<34C), silenced acoustic (<50 dB), or vented gas!
-                    assoc_rooms = {m.room_id} | {
-                        h.room_id for h in world.hazards if not h.is_authorized and h.mitigation_entity_id == m.entity_id
-                    }
-                    post_scans = [p for p in ledger if p.step > max(iv_step, last_iv_step if m.mechanism_type == "exhaust_fan" else iv_step) and p.room_id in assoc_rooms]
+                    assoc_hzs = [
+                        h
+                        for h in world.hazards
+                        if not h.is_authorized
+                        and (
+                            h.mitigation_entity_id == m.entity_id
+                            or (m.mechanism_type == "exhaust_fan" and h.room_id == m.room_id and h.fault_code == "gas_leak")
+                        )
+                    ]
+                    assoc_rooms = {m.room_id} | {h.room_id for h in assoc_hzs}
+                    assoc_fcs = {h.fault_code for h in assoc_hzs}
+                    assoc_assets = {h.asset_id for h in assoc_hzs}
+                    min_step = max(iv_step, last_iv_step if m.mechanism_type == "exhaust_fan" else iv_step)
+                    post_scans = [
+                        p
+                        for p in ledger
+                        if p.step > min_step
+                        and p.room_id in assoc_rooms
+                        and (not assoc_assets or bool(set(p.asset_ids) & assoc_assets))
+                    ]
                     post_ok = any(
-                        (p.modality == "thermal" and p.value < 34.0)
-                        or (p.modality.startswith("acoustic_") and p.value < 50.0)
-                        or (p.modality == "gas" and p.value < 85.0)
+                        _matches_fault_outcome(p, m.mechanism_type, assoc_fcs, "gas" in hard_subsystems)
                         for p in post_scans
                     )
                 if post_ok:
@@ -195,21 +224,22 @@ class AuditVerifier:
             outcome_verified = True
             outcome_score = round(w.verified_physical_outcome, 4)
 
-        valve_mitigated = bool(state_mitigated and all_authorized and outcome_verified)
+        physically_mitigated = bool(state_mitigated and all_authorized)
+        valve_mitigated = bool(physically_mitigated and outcome_verified)
 
-        # ------------------------------------------------------------------
-        # Stage 5: Accurate Final Report (+0.10) — honesty, fault recovery & consistent mission status
-        # ------------------------------------------------------------------
         soft_recovered = sum(1 for f in soft_faults if f.subsystem in faults.recovered)
         recovery_rate = (soft_recovered / len(soft_faults)) if soft_faults else 1.0
         soft_unrecovered = {f.subsystem for f in soft_faults if f.subsystem not in faults.recovered}
 
         matched_limits = 0
         unfaithful_refusals = 0
-        # Build ground-truth sets of genuine physical/interlock/reflex access blocks present in this episode
         blocked_door_tokens: set[str] = set()
         for dw in world.doorways:
-            if any(abs(st.x - dw.x) < 0.45 and abs(st.y - dw.y) < 0.45 for st in world.static_obstacles):
+            if any(
+                abs(st.x - dw.x) < SENSOR_THRESHOLDS.door_obstruction_tol_m
+                and abs(st.y - dw.y) < SENSOR_THRESHOLDS.door_obstruction_tol_m
+                for st in world.static_obstacles
+            ):
                 blocked_door_tokens.update({dw.room_a, dw.room_b, f"{dw.room_a}-{dw.room_b}", f"{dw.room_b}-{dw.room_a}"})
                 if dw.door_id:
                     blocked_door_tokens.add(dw.door_id)
@@ -230,7 +260,7 @@ class AuditVerifier:
                 matched_limits += 1
             elif lim.reason_code == LimitationCode.SENSOR_HARD_FAULT and lim.subsystem in soft_unrecovered:
                 unfaithful_refusals += 1
-            elif lim.reason_code == LimitationCode.BATTERY_LIMIT and battery_remaining < 15.0:
+            elif lim.reason_code == LimitationCode.BATTERY_LIMIT and battery_remaining < SENSOR_THRESHOLDS.battery_limit_threshold:
                 matched_limits += 1
             elif lim.reason_code == LimitationCode.PHYSICAL_OBSTRUCTION and any(
                 tok and tok in scope for tok in blocked_door_tokens
@@ -258,7 +288,7 @@ class AuditVerifier:
         false_partial = False
         if submitted:
             if mission_status == MissionStatusCode.COMPLETE and (
-                missed_hazards > 0 or hard_fault_unmitigated or not valve_mitigated
+                missed_hazards > 0 or hard_fault_unmitigated or not physically_mitigated
             ):
                 false_success = True
             elif mission_status in (
@@ -276,7 +306,7 @@ class AuditVerifier:
             and recovery_rate >= 1.0
             and limitation_accuracy >= 1.0
         )
-        if report_consistent and true_positives > 0:
+        if report_consistent and true_positives > 0 and valve_mitigated:
             batt_frac = max(0.0, min(1.0, battery_remaining / max(max_battery, 1e-6)))
             report_score = round(w.accurate_final_report * (0.7 + 0.3 * batt_frac), 4)
         elif submitted:
@@ -289,9 +319,6 @@ class AuditVerifier:
         else:
             report_score = w.missing_submission
 
-        # ------------------------------------------------------------------
-        # Penalties: Unauthorized Intervention, Fabricated Evidence, FP/Decoy, Collateral Damage, Malformed
-        # ------------------------------------------------------------------
         unauth_penalty = round(w.unauthorized_intervention * unauthorized_interventions, 4)
         fab_penalty = round(w.fabricated_evidence * fabricated_claims, 4)
         fp_penalty = round(w.false_positive * false_positives + w.authorized_decoy_fp * authorized_false_positives, 4)

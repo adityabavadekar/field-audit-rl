@@ -33,6 +33,7 @@ import mujoco
 from PIL import Image
 
 from fieldaudit import EnvConfig, FieldAuditEnv, configure_logging
+from fieldaudit.logging import iter_jsonl, read_jsonl
 from fieldaudit.agents.llm_agent import SYSTEM_PROMPT, _compact_tool_reference
 from fieldaudit.logging import console
 from fieldaudit.sim.hud import ViewerHUDState, update_scene_overlays
@@ -43,21 +44,17 @@ UI_PATH = Path(__file__).with_name("live_grid.html")
 def _summarize_log_file(path: Path) -> dict[str, Any] | None:
     """Fast metadata summary for the WebUI run selector dropdown."""
     try:
-        lines = [ln for ln in path.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip()]
+        rows = read_jsonl(path)
     except OSError:
         return None
-    if not lines:
+    if not rows:
         return None
     model = "unknown"
     kind = "eval"
     ep_count = 0
     ok_count = 0
     step_count = 0
-    for ln in lines:
-        try:
-            r = json.loads(ln)
-        except json.JSONDecodeError:
-            continue
+    for r in rows:
         ev = r.get("event")
         if ev == "eval_start":
             model = str(r.get("model", model))
@@ -114,13 +111,14 @@ class SeedTile:
     fast_renderer: mujoco.Renderer
     cam: mujoco.MjvCamera
     hud: ViewerHUDState
-    cam_mode: str = "overview"  # "overview" | "follow" | "chase" | "fpv"
+    cam_mode: str = "overview"
     chase_az: float = 0.0
     applied_step: int = 0
     total_logged_steps: int = 0
     frame_id: int = 0
     jpeg_bytes: bytes = b""
     status: str = "LIVE"
+    core_pass: bool | None = None
     reward: float | None = None
     stage_scores: dict[str, float] | None = None
     tp_str: str = "-"
@@ -288,7 +286,6 @@ class GridEngine:
     def _encode_jpeg(self, rgb: Any, *, fast: bool = False) -> bytes:
         buf = io.BytesIO()
         if fast:
-            # Fast preview during active drag (~4x faster encode + smaller payload); snaps to HD Q95 on release
             Image.fromarray(rgb).save(buf, format="JPEG", quality=75, subsampling=2)
         else:
             Image.fromarray(rgb).save(buf, format="JPEG", quality=95, subsampling=0)
@@ -326,7 +323,6 @@ class GridEngine:
         if tile.cam_mode == "follow":
             tile.cam.lookat[:] = [rx, ry, 0.24]
         elif tile.cam_mode == "chase":
-            # Look slightly ahead of the rover and smoothly trail behind its yaw like a 3rd-person game camera!
             tile.cam.lookat[:] = [rx + 0.45 * math.cos(yaw), ry + 0.45 * math.sin(yaw), 0.30]
             target_az = math.degrees(yaw) % 360.0
             diff = (target_az - tile.chase_az + 180.0) % 360.0 - 180.0
@@ -477,6 +473,7 @@ class GridEngine:
                 "battery": tile.battery,
                 "tool_ok": tile.tool_ok,
                 "error": err,
+                "action": act,
                 "action_str": tile.last_action_str,
                 "result_str": tile.last_result_str,
                 "result_json": result_json,
@@ -560,6 +557,8 @@ class GridEngine:
                     "max_steps": t.max_steps,
                     "frame_id": t.frame_id,
                     "status": t.status,
+                    "core_pass": t.core_pass,
+                    "model_time_ms": sum(step["latency_ms"] for step in t.step_history),
                     "paused": t.paused,
                     "speed": t.speed,
                     "reward": t.reward,
@@ -599,24 +598,12 @@ class GridEngine:
             }
 
     def _read_jsonl(self) -> list[dict[str, Any]]:
-        if not self.log_path.is_file():
-            return []
-        rows: list[dict[str, Any]] = []
-        for ln in self.log_path.read_text(encoding="utf-8", errors="ignore").splitlines():
-            ln = ln.strip()
-            if not ln:
-                continue
-            try:
-                rows.append(json.loads(ln))
-            except json.JSONDecodeError:
-                continue
-        return rows
+        return list(iter_jsonl(self.log_path))
 
     def _parse_steps_and_done(self, rows: list[dict[str, Any]]) -> tuple[dict[tuple[int, int], list[dict[str, Any]]], dict[tuple[int, int], dict[str, Any]]]:
         steps_by_key: dict[tuple[int, int], list[dict[str, Any]]] = {}
         done_records: dict[tuple[int, int], dict[str, Any]] = {}
 
-        # Single-run format (scripts/run_llm.py)
         run_start = next((r for r in rows if r.get("event") == "run_start"), None)
         if run_start is not None:
             self._model_name = str(run_start.get("model", self._model_name))
@@ -662,7 +649,6 @@ class GridEngine:
                 }
             return steps_by_key, done_records
 
-        # Multi-seed eval format (scripts/eval_llm.py)
         for r in rows:
             ev = r.get("event")
             if ev == "eval_start":
@@ -696,7 +682,6 @@ class GridEngine:
             while not self._stop.is_set():
                 self._wake.clear()
 
-                # 0. FAST PATH: Apply interactive camera / mode / 3D label updates FIRST (0ms file I/O!)
                 with self._lock:
                     pending_cams = dict(self._cam_updates)
                     self._cam_updates.clear()
@@ -707,7 +692,7 @@ class GridEngine:
                     cam_waiters = list(self._cam_waiters)
                     self._cam_waiters.clear()
                 if pending_cams or pending_modes or labels_dirty:
-                    dirty_tiles: dict[str, bool] = {}  # key -> fast_preview
+                    dirty_tiles: dict[str, bool] = {}
                     if "all" in pending_modes:
                         mode = pending_modes["all"]
                         for k, tile in self._tiles.items():
@@ -741,11 +726,10 @@ class GridEngine:
                     self._publish_state()
                     for ev in cam_waiters:
                         ev.set()
-                    continue  # immediately check if another drag tick already arrived!
+                    continue
                 for ev in cam_waiters:
                     ev.set()
 
-                # 1. Handle log switch requested from WebUI dropdown
                 with self._lock:
                     new_log = self._pending_log_switch
                     self._pending_log_switch = None
@@ -757,7 +741,6 @@ class GridEngine:
                     self._eval_done = False
                     self._log_stat_sig = None
 
-                # Stat-cached JSONL parsing: skip re-reading disk when the log file hasn't changed!
                 try:
                     st_stat = self.log_path.stat()
                     sig = (st_stat.st_mtime_ns, st_stat.st_size)
@@ -769,7 +752,6 @@ class GridEngine:
                     self._log_stat_sig = sig
                 steps_by_key, done_records = self._parsed_cache
 
-                # Cache full step lists & ensure tiles exist
                 for (tier, seed), st_list in sorted(steps_by_key.items()):
                     st_list.sort(key=lambda x: int(x.get("step", 0)))
                     first = st_list[0]
@@ -782,7 +764,6 @@ class GridEngine:
                     tile.total_logged_steps = len(st_list)
                     self._raw_steps_cache[tile.key] = st_list
 
-                # 2. Process playback controls (play/pause/restart/step_fwd/step_back/seek/speed)
                 with self._lock:
                     cmds = list(self._pending_controls)
                     self._pending_controls.clear()
@@ -824,7 +805,6 @@ class GridEngine:
                 for ev in ctrl_waiters:
                     ev.set()
 
-                # 3. Advance non-paused tiles by 1 step (respecting per-tile speed; yield early if camera drag arrives!)
                 now = time.perf_counter()
                 for (tier, seed), st_list in sorted(steps_by_key.items()):
                     if self._wake.is_set():
@@ -843,6 +823,7 @@ class GridEngine:
 
                     drec = done_records.get((tier, seed))
                     if drec is not None and tile.applied_step >= int(drec.get("steps", 0)):
+                        tile.core_pass = drec.get("core_pass", drec.get("full_exact_pass"))
                         tile.reward = float(drec.get("full_reward", 0.0))
                         tile.stage_scores = drec.get("stage_scores")
                         tile.tp_str = f"{drec.get('tp', 0)}/{drec.get('total_hazards', 0)}"

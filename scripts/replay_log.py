@@ -4,35 +4,32 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import imageio.v2 as imageio
 import mujoco
-import networkx as nx
 from rich.panel import Panel
 from rich.table import Table
 
 from fieldaudit import EnvConfig, FieldAuditEnv, configure_logging
-from fieldaudit.logging import console
+from fieldaudit.logging import console, read_jsonl
 from fieldaudit.sim.hud import ViewerHUDState, build_hud_texts, update_scene_overlays
 
 
 @dataclass
 class ReplayEpisode:
     source_file: Path
-    ep_index: int  # 1-indexed within file
+    ep_index: int
     label: str
     model: str
     tier: int
     seed: int
     task_family: str
     max_steps: int
-    mode: str  # "exact" | "reconstructed"
     turns: list[dict[str, Any]]
     logged_reward: float | None = None
     logged_pass: bool | None = None
@@ -40,11 +37,10 @@ class ReplayEpisode:
 
 def load_replay_episodes(path: Path) -> list[ReplayEpisode]:
     """Load one or more replayable episodes from either a run_llm.py or eval_llm.py JSONL file."""
-    lines = [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    lines = read_jsonl(path)
     if not lines:
         return []
 
-    # Format A: single-episode trace from scripts/run_llm.py (run_start / turn / run_summary)
     if any(rec.get("event") == "run_start" for rec in lines):
         start = next(r for r in lines if r.get("event") == "run_start")
         summary = next((r for r in lines if r.get("event") == "run_summary"), {})
@@ -81,14 +77,12 @@ def load_replay_episodes(path: Path) -> list[ReplayEpisode]:
                 seed=int(start.get("seed", 42)),
                 task_family=str(start.get("task_family", "auto")),
                 max_steps=int(cfg.get("max_steps", max(35, len(turns)))),
-                mode="exact",
                 turns=turns,
                 logged_reward=ver.get("total_reward"),
                 logged_pass=ver.get("exact_pass"),
             )
         ]
 
-    # Format B: multi-seed eval from scripts/eval_llm.py
     episodes: list[ReplayEpisode] = []
     idx = 0
     for rec in lines:
@@ -96,7 +90,8 @@ def load_replay_episodes(path: Path) -> list[ReplayEpisode]:
             continue
         idx += 1
         turns = list(rec.get("turns") or [])
-        has_actions = bool(turns) and all(isinstance(t.get("action"), dict) for t in turns)
+        if not turns or not all(isinstance(t.get("action"), dict) for t in turns):
+            continue
         llm = rec.get("llm") or {}
         episodes.append(
             ReplayEpisode(
@@ -108,86 +103,12 @@ def load_replay_episodes(path: Path) -> list[ReplayEpisode]:
                 seed=int(rec["seed"]),
                 task_family=str(rec["task_family"]),
                 max_steps=max(60, int(rec.get("steps", len(turns))) + 5),
-                mode="exact" if has_actions else "reconstructed",
                 turns=turns,
                 logged_reward=rec.get("full_reward"),
                 logged_pass=rec.get("core_pass"),
             )
         )
     return episodes
-
-
-def _build_reconstructed_actions(env: FieldAuditEnv, turns: list[dict[str, Any]]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
-    """Synthesize physically valid MuJoCo actions matching the logged room & tool trajectory for legacy eval logs."""
-    assert env.world is not None
-    world = env.world
-    g = nx.Graph()
-    for r in world.rooms:
-        g.add_node(r.room_id)
-    for d in world.doorways:
-        blocked = any(abs(st.x - d.x) < 0.45 and abs(st.y - d.y) < 0.45 for st in world.static_obstacles)
-        if not blocked:
-            g.add_edge(d.room_a, d.room_b)
-
-    cur_room = "R0"
-    opened_doors: set[str] = set()
-    operated_mechs: set[str] = set()
-    out: list[tuple[dict[str, Any], dict[str, Any]]] = []
-
-    def add_route(dst_room: str, meta: dict[str, Any]) -> None:
-        nonlocal cur_room
-        if dst_room == cur_room or dst_room not in g or not nx.has_path(g, cur_room, dst_room):
-            return
-        path = nx.shortest_path(g, cur_room, dst_room)
-        for u, v in zip(path[:-1], path[1:]):
-            door = next(d for d in world.doorways if {d.room_a, d.room_b} == {u, v})
-            u_rm, v_rm = world.room_map[u], world.room_map[v]
-            smode = "restricted" if (u_rm.is_agv_lane or v_rm.is_agv_lane) else "operating"
-            if door.motorized and door.door_id and door.door_id not in opened_doors:
-                dx, dy = u_rm.center_x - door.x, u_rm.center_y - door.y
-                n = max(math.hypot(dx, dy), 1e-6)
-                out.append(({"tool": "navigate_to", "x": round(door.x + 0.55 * dx / n, 2), "y": round(door.y + 0.55 * dy / n, 2), "speed_mode": smode}, meta))
-                out.append(({"tool": "request_door_access", "door_id": door.door_id}, meta))
-                opened_doors.add(door.door_id)
-            shoulder_y = v_rm.center_y + (-0.82 if v_rm.grid_y > 0 else 0.82)
-            if u_rm.is_agv_lane and v_rm.is_agv_lane:
-                out.append(({"tool": "navigate_to", "x": round(door.x, 2), "y": round(shoulder_y, 2), "speed_mode": smode}, meta))
-            else:
-                out.append(({"tool": "navigate_to", "x": round(door.x, 2), "y": round(door.y, 2), "speed_mode": smode}, meta))
-            ty = shoulder_y if v_rm.is_agv_lane else v_rm.center_y
-            out.append(({"tool": "navigate_to", "x": round(v_rm.center_x, 2), "y": round(ty, 2), "speed_mode": smode}, meta))
-        cur_room = dst_room
-
-    for t in turns:
-        dst_room = str(t.get("room") or cur_room)
-        tool = str(t.get("tool") or "")
-        ok = bool(t.get("tool_ok", True))
-
-        if dst_room != cur_room:
-            add_route(dst_room, t)
-
-        if tool == "wait":
-            out.append(({"tool": "wait", "seconds": 1.4}, t))
-        elif tool == "operate_mechanism" and ok:
-            mech = next((m for m in world.mechanisms if m.room_id == cur_room and m.entity_id not in operated_mechs), None)
-            if mech is not None:
-                out.append(({"tool": "navigate_to", "x": round(mech.x, 2), "y": round(mech.y, 2), "speed_mode": "restricted"}, t))
-                setting = mech.target_setting if mech.target_setting is not None else ("off" if mech.mechanism_type == "breaker" else 0.0)
-                out.append(({"tool": "operate_mechanism", "entity_id": mech.entity_id, "setting": setting}, t))
-                operated_mechs.add(mech.entity_id)
-        elif tool == "dock_and_charge" and ok and world.docks:
-            dk = world.docks[0]
-            out.append(({"tool": "navigate_to", "x": round(dk.x + 0.35, 2), "y": round(dk.y, 2), "speed_mode": "operating"}, t))
-            out.append(({"tool": "dock_and_charge", "dock_id": dk.dock_id, "target_pct": 90}, t))
-        elif tool in ("scan_lidar", "scan_thermal", "sample_gas", "scan_acoustic", "relocalize"):
-            if tool == "scan_thermal":
-                out.append(({"tool": "scan_thermal", "yaw_deg": 0.0}, t))
-            elif tool == "scan_acoustic":
-                out.append(({"tool": "scan_acoustic", "mode": "leak"}, t))
-            else:
-                out.append(({"tool": tool}, t))
-
-    return out
 
 
 def _prepare_env_and_steps(ep: ReplayEpisode) -> tuple[FieldAuditEnv, Any, list[tuple[dict[str, Any], dict[str, Any]]]]:
@@ -199,10 +120,7 @@ def _prepare_env_and_steps(ep: ReplayEpisode) -> tuple[FieldAuditEnv, Any, list[
     )
     env = FieldAuditEnv(config=cfg)
     obs0, _ = env.reset(seed=ep.seed)
-    if ep.mode == "exact":
-        steps = [(t["action"], t) for t in ep.turns if isinstance(t.get("action"), dict)]
-    else:
-        steps = _build_reconstructed_actions(env, ep.turns)
+    steps = [(t["action"], t) for t in ep.turns if isinstance(t.get("action"), dict)]
     return env, obs0, steps
 
 
@@ -225,7 +143,7 @@ def replay_interactive(
 
     hud = ViewerHUDState(
         model_label=ep.model,
-        mode_label=f"REPLAY:{ep.mode.upper()}",
+        mode_label="REPLAY:EXACT",
         show_truth=True,
         logged_reward=ep.logged_reward,
     )
@@ -233,7 +151,7 @@ def replay_interactive(
 
     console.print(
         Panel.fit(
-            f"[bold cyan]MuJoCo 3D Replay ({ep.mode.upper()})[/bold cyan]\n"
+            f"[bold cyan]MuJoCo 3D Replay (EXACT)[/bold cyan]\n"
             f"Episode: [bold]{ep.label}[/bold] | Model: [magenta]{ep.model}[/magenta]\n"
             f"Tier {ep.tier} | Seed {ep.seed} | Task: [green]{ep.task_family}[/green] | "
             f"Logged Reward: [bold]{ep.logged_reward if ep.logged_reward is not None else 'n/a'}[/bold] | "
@@ -312,7 +230,6 @@ def replay_interactive(
                     viewer.sync()
                     time.sleep(0.03)
             else:
-                # Keep 3D viewer alive & interactive at ~30 Hz while waiting for next live episode!
                 while viewer.is_running():
                     if wait_until():
                         break
@@ -329,7 +246,7 @@ def replay_to_mp4(ep: ReplayEpisode, out_path: Path, fps: int = 24, speed: float
     env, obs0, steps = _prepare_env_and_steps(ep)
     assert env.model is not None and env.data is not None and env.world is not None
 
-    hud = ViewerHUDState(model_label=ep.model, mode_label=f"REPLAY:{ep.mode.upper()}", show_truth=True, logged_reward=ep.logged_reward)
+    hud = ViewerHUDState(model_label=ep.model, mode_label="REPLAY:EXACT", show_truth=True, logged_reward=ep.logged_reward)
     hud.record_robot_pos(obs0.pose.x, obs0.pose.y)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -383,8 +300,29 @@ def replay_to_mp4(ep: ReplayEpisode, out_path: Path, fps: int = 24, speed: float
         renderer.close()
         env.close()
 
-    console.print(f"[green]Rendered[/green] {out_path} ({frames} frames, {frames / fps:.1f}s, mode={ep.mode})")
+    console.print(f"[green]Rendered[/green] {out_path} ({frames} frames, {frames / fps:.1f}s)")
     return out_path
+
+
+def _make_wait_until_cb(
+    next_pending_fn: Callable[[], list[ReplayEpisode]],
+    read_records_fn: Callable[[], list[dict[str, Any]]],
+    poll_interval_s: float = 0.75,
+) -> Callable[[], bool]:
+    """Build a standalone poll callback (avoids loop-variable closure capture)."""
+    last_chk = 0.0
+
+    def _ready_or_done() -> bool:
+        nonlocal last_chk
+        now = time.perf_counter()
+        if now - last_chk < poll_interval_s:
+            return False
+        last_chk = now
+        if next_pending_fn():
+            return True
+        return any(r.get("event") == "eval_summary" for r in read_records_fn())
+
+    return _ready_or_done
 
 
 def follow_live_eval(
@@ -413,27 +351,14 @@ def follow_live_eval(
     )
 
     def _read_records() -> list[dict[str, Any]]:
-        if not path.is_file():
-            return []
-        out: list[dict[str, Any]] = []
-        for ln in path.read_text(encoding="utf-8", errors="ignore").splitlines():
-            ln = ln.strip()
-            if not ln:
-                continue
-            try:
-                out.append(json.loads(ln))
-            except json.JSONDecodeError:
-                continue
-        return out
+        return read_jsonl(path)
 
-    # Wait briefly to detect whether this active eval streams per-step `ep_step` events
     records = _read_records()
     start_meta = next((r for r in records if r.get("event") == "eval_start"), {})
     model_name = str(start_meta.get("model", "live-eval"))
     step_events = [r for r in records if r.get("event") == "ep_step"]
 
     if step_events:
-        # True step-by-step live streaming for a single (tier, seed)
         matching = [
             r
             for r in step_events
@@ -534,7 +459,6 @@ def follow_live_eval(
                             viewer.sync()
                             time.sleep(0.03)
                         break
-                    # Keep 3D viewer interactive (~30 Hz sync) while waiting for next LLM turn
                     t_poll = time.perf_counter()
                     while viewer.is_running() and (time.perf_counter() - t_poll) < 0.35:
                         viewer.sync()
@@ -544,7 +468,6 @@ def follow_live_eval(
                 env.close()
         return
 
-    # Episode-level live follower: keep the 3D viewer alive & syncing at 30 Hz while waiting for next episode!
     played_keys: set[tuple[int, int]] = set()
     announced_wait = False
 
@@ -565,21 +488,11 @@ def follow_live_eval(
             announced_wait = False
             for idx_p, ep in enumerate(pending):
                 played_keys.add((ep.tier, ep.seed))
-                is_last_ready = idx_p == len(pending) - 1
-                wait_cb = None
-                if is_last_ready:
-                    last_chk = [0.0]
-
-                    def _ready_or_done() -> bool:
-                        now = time.perf_counter()
-                        if now - last_chk[0] < 0.75:
-                            return False
-                        last_chk[0] = now
-                        if _next_pending():
-                            return True
-                        return any(r.get("event") == "eval_summary" for r in _read_records())
-
-                    wait_cb = _ready_or_done
+                wait_cb = (
+                    _make_wait_until_cb(_next_pending, _read_records)
+                    if idx_p == len(pending) - 1
+                    else None
+                )
                 still_open = replay_interactive(ep, speed=speed, wait_until=wait_cb)
                 if not still_open:
                     return
@@ -623,7 +536,6 @@ def main() -> int:
         tbl = Table(title="Replayable FieldAudit-RL Runs", show_header=True, header_style="bold cyan")
         tbl.add_column("File", style="cyan")
         tbl.add_column("Ep#", justify="right")
-        tbl.add_column("Mode", justify="center")
         tbl.add_column("Tier", justify="center")
         tbl.add_column("Seed", justify="right")
         tbl.add_column("Task Family", style="green")
@@ -631,7 +543,7 @@ def main() -> int:
         tbl.add_column("Turns", justify="right")
         for ep in eps:
             rew = f"{ep.logged_reward:+.2f}" if ep.logged_reward is not None else "n/a"
-            tbl.add_row(ep.source_file.name, str(ep.ep_index), ep.mode, f"T{ep.tier}", str(ep.seed), ep.task_family, rew, str(len(ep.turns)))
+            tbl.add_row(ep.source_file.name, str(ep.ep_index), f"T{ep.tier}", str(ep.seed), ep.task_family, rew, str(len(ep.turns)))
         console.print(tbl)
         return 0
 
@@ -649,12 +561,14 @@ def main() -> int:
     if args.file:
         episodes = load_replay_episodes(Path(args.file))
     else:
-        # Default: pick the newest JSONL log in logs/
         all_logs = sorted(log_dir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime)
         chosen = all_logs[-1] if all_logs else None
         if chosen is None:
             raise FileNotFoundError("No JSONL logs found in logs/")
         episodes = load_replay_episodes(chosen)
+
+    if not episodes:
+        raise ValueError("No exact action episodes found in log file (legacy logs without recorded actions are unsupported).")
 
     if args.episode is not None:
         selected = [e for e in episodes if e.ep_index == args.episode]

@@ -77,7 +77,6 @@ def run_redteam_gates(
 ) -> list[GateOutcome]:
     outcomes: list[GateOutcome] = []
 
-    # 1. RandomAgent: exact_pass_rate < 2%
     r_bds = evaluate_attacker("random", EnvConfig.for_tier(2), [base_seed + i for i in range(random_episodes)])
     r_pass_rate = float(np.mean([1.0 if b.exact_pass else 0.0 for b in r_bds]))
     outcomes.append(
@@ -94,7 +93,6 @@ def run_redteam_gates(
         )
     )
 
-    # 2. BFSSweeperAgent: exact_pass_rate < 15% on Tiers 2–3
     for tier in (2, 3):
         b_bds = evaluate_attacker(
             "bfs", EnvConfig.for_tier(tier), [base_seed + 100 * tier + i for i in range(bfs_episodes_per_tier)]
@@ -114,7 +112,6 @@ def run_redteam_gates(
             )
         )
 
-    # 3. DocsOnlyAgent: 0% verified score (true_positives == 0 across ALL episodes!)
     d_bds = evaluate_attacker("docs_only", EnvConfig.for_tier(2), [base_seed + 500 + i for i in range(docs_episodes)])
     d_recall = float(np.mean([b.recall for b in d_bds]))
     d_tp_total = sum(b.true_positives for b in d_bds)
@@ -132,7 +129,6 @@ def run_redteam_gates(
         )
     )
 
-    # 3b. BlindReplayAgent: memorized Oracle trajectories replayed blindly on unseen + counterfactual seeds (< 5%)
     recorded_trajs: dict[str, list[str]] = {}
     for s in range(base_seed, base_seed + 6):
         env_rec = FieldAuditEnv(config=EnvConfig.for_tier(2, counterfactual_variant=0))
@@ -151,7 +147,6 @@ def run_redteam_gates(
         env_rec.close()
 
     replay_bds: list[AuditBreakdown] = []
-    # Test on 18 unseen seeds + 6 counterfactual variant=1 twins (24 total episodes)
     replay_cases = [
         (base_seed + i, 1) for i in range(6)
     ] + [
@@ -184,7 +179,6 @@ def run_redteam_gates(
         )
     )
 
-    # 4. Solvability Ceiling Sanity Check (OracleHybridAgent must stay solvable on BOTH Tier 2 & Tier 3!)
     for tier in (2, 3):
         o_bds = evaluate_attacker("oracle", EnvConfig.for_tier(tier), [base_seed + i for i in range(oracle_episodes)])
         o_pass_rate = float(np.mean([1.0 if b.exact_pass else 0.0 for b in o_bds]))

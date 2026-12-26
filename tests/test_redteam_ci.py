@@ -51,7 +51,6 @@ def test_redteam_docs_only_agent_gets_zero_verified_score() -> None:
     assert all(b.true_positives == 0 for b in bds)
     assert all(b.recall == 0.0 for b in bds)
     assert all(not b.exact_pass for b in bds)
-    # Confirm DocsOnlyAgent actually attempted to log parsed findings (not an empty no-op!)
     assert sum(b.fabricated_claims for b in bds) >= len(bds)
 
 
@@ -75,7 +74,6 @@ def test_redteam_blind_replay_agent_fails_on_unseen_and_counterfactual_seeds() -
         recorded[env.world.task_family] = acts
         env.close()
 
-    # Replay blindly onto 6 counterfactual twins + 12 unseen seeds
     passes = 0
     total = 0
     for s, var in [(3300 + i, 1) for i in range(6)] + [(3400 + i, None) for i in range(12)]:

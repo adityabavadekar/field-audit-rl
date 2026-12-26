@@ -75,7 +75,7 @@ def _run_episode(
     try:
         while not obs.done:
             action_str, tele = agent.act(obs)
-            obs, step_reward, terminated, truncated, step_info = env.step(action_str)
+            obs, _, terminated, truncated, step_info = env.step(action_str)
             final_info = step_info
             err_detail = None
             if not obs.last_tool_ok:
@@ -89,7 +89,8 @@ def _run_episode(
                 "step": obs.step,
                 "tool": tele.action.get("tool"),
                 "action": tele.action,
-                "thought": tele.thought[:200],
+                "thought": tele.thought,
+                "thought_tokens": tele.thought_tokens,
                 "tool_ok": obs.last_tool_ok,
                 "error": err_detail,
                 "battery": obs.battery,

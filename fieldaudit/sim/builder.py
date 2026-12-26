@@ -124,7 +124,6 @@ def build_mujoco_spec(
         fovy=48.0,
     )
 
-    # Bay pads & AGV corridor caution lanes
     for room in world.rooms:
         if room.room_id == "R0":
             rgba = [0.16, 0.48, 0.30, 0.48]
@@ -144,7 +143,6 @@ def build_mujoco_spec(
             conaffinity=0,
         )
 
-    # Charging dock station in R0
     for dock in world.docks:
         spec.worldbody.add_geom(
             name=f"dock_pad_{dock.dock_id}",
@@ -163,7 +161,6 @@ def build_mujoco_spec(
             rgba=[0.18, 0.24, 0.28, 1.0],
         )
 
-    # Walls
     for w in world.walls:
         spec.worldbody.add_geom(
             name=w.name,
@@ -171,10 +168,10 @@ def build_mujoco_spec(
             pos=[w.x, w.y, w.height * 0.5],
             size=[w.half_x, w.half_y, w.height * 0.5],
             material="wall_mat",
+            group=1,
             solref=[0.005, 1.0],
         )
 
-    # Motorized overhead roll-up access-control doors (real MuJoCo vertical slide joints + actuators!)
     for door in world.doorways:
         if not (door.motorized and door.door_id):
             continue
@@ -200,6 +197,7 @@ def build_mujoco_spec(
             size=[hx, hy, cfg.wall_height * 0.47],
             mass=12.0,
             material="door_mat",
+            group=1,
             solref=[0.005, 1.0],
         )
         act = spec.add_actuator(
@@ -217,7 +215,6 @@ def build_mujoco_spec(
         act.biasprm[1] = -180.0
         act.biasprm[2] = -24.0
 
-    # Heavy immovable pallet racks (> 11 kg limit)
     for obs in world.static_obstacles:
         spec.worldbody.add_geom(
             name=f"static_{obs.obstacle_id}",
@@ -228,7 +225,6 @@ def build_mujoco_spec(
             solref=[0.005, 1.0],
         )
 
-    # Actuated facility mechanisms (real MuJoCo hinge joint on manifold valve + light/fan panels)
     for mech in world.mechanisms:
         if mech.mechanism_type == "valve":
             spec.worldbody.add_geom(
@@ -260,7 +256,6 @@ def build_mujoco_spec(
                 contype=0,
                 conaffinity=0,
             )
-            # White crossbar spoke so valve rotation is visibly clear in MuJoCo!
             vbody.add_geom(
                 name=f"geom_{mech.entity_id}_spoke",
                 type=mujoco.mjtGeom.mjGEOM_BOX,
@@ -325,7 +320,6 @@ def build_mujoco_spec(
                 conaffinity=0,
             )
 
-    # Floor condensation puddles
     for hz in world.hazards:
         if hz.has_puddle:
             spec.worldbody.add_geom(
@@ -338,7 +332,6 @@ def build_mujoco_spec(
                 conaffinity=0,
             )
 
-    # Light clearable crates (< 11 kg)
     for deb in world.debris:
         dbody = spec.worldbody.add_body(
             name=f"debris_{deb.debris_id}",
@@ -364,7 +357,6 @@ def build_mujoco_spec(
             conaffinity=0,
         )
 
-    # Dynamic Mocap Entity 1: Autonomous Pallet AGV (agv_01)
     ax0, ay0 = world.dynamic_cfg.agv_waypoints[0]
     agv_body = spec.worldbody.add_body(name="agv_01", pos=[ax0, ay0, 0.16], mocap=True)
     agv_body.add_geom(
@@ -392,7 +384,6 @@ def build_mujoco_spec(
         conaffinity=0,
     )
 
-    # Dynamic Mocap Entity 2: Floor Technician NPC (tech_1)
     tx0, ty0 = world.dynamic_cfg.tech_waypoints[0]
     tech_body = spec.worldbody.add_body(name="tech_1", pos=[tx0, ty0, 0.0], mocap=True)
     tech_body.add_geom(
@@ -430,7 +421,6 @@ def build_mujoco_spec(
         conaffinity=0,
     )
 
-    # Debug hazard markers
     if show_markers:
         for hz in world.hazards:
             if hz.is_authorized:
@@ -451,7 +441,6 @@ def build_mujoco_spec(
                 conaffinity=0,
             )
 
-    # Differential-drive inspection robot with front arm/payload mast
     chassis = spec.worldbody.add_body(
         name="robot_chassis",
         pos=[world.spawn_x, world.spawn_y, CHASSIS_Z],
@@ -555,9 +544,7 @@ def build_mujoco_spec(
         fovy=68.0,
     )
 
-    # Native MuJoCo hardware sensors (populates the live viewer 'Sensor data' plot!)
     chassis.add_site(name="chassis_imu", pos=[0.0, 0.0, 0.09], size=[0.015, 0.015, 0.015], rgba=[0.0, 1.0, 1.0, 0.0])
-    # Forward-facing raycast site (+Z axis of site points along chassis +X via 90° Y rotation)
     chassis.add_site(
         name="front_lidar_site",
         pos=[0.24, 0.0, 0.12],
@@ -596,7 +583,6 @@ def compile_world(
     spec = build_mujoco_spec(world, config, debug_markers=debug_markers)
     model = spec.compile()
     data = mujoco.MjData(model)
-    # Initialize valve joint positions to their initial_setting (e.g., 1.0 = open = 2*pi rad)
     for mech in world.mechanisms:
         if mech.mechanism_type == "valve":
             jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, f"jnt_{mech.entity_id}")

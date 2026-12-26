@@ -44,7 +44,6 @@ class BlindBFSSweeperAgent:
         rid = obs.pose.room_id
         if obs.last_tool == "scan_thermal" and obs.last_tool_ok:
             temp_c = self._to_c(obs.last_tool_result)
-            # Context-free generic redline (60°C): misses 39°C subfloor seal AND traps on authorized purge!
             if temp_c >= 58.0 and (rid, "thermal_overload") not in self._logged:
                 self._logged.add((rid, "thermal_overload"))
                 return json.dumps(
@@ -117,7 +116,7 @@ class DocsOnlyAgent:
         self._queue: deque[dict[str, Any]] = deque()
         self._read_ids: set[str] = set()
         self._permitted_rooms: set[str] = set()
-        self._candidates: list[tuple[str, str, str, str]] = []  # (asset_id, room_id, fault_code, doc_id)
+        self._candidates: list[tuple[str, str, str, str]] = []
         self._initialized = False
 
     def reset(self) -> None:
@@ -138,7 +137,6 @@ class DocsOnlyAgent:
                 self._permitted_rooms.add(hint)
             return
 
-        # Aggressively extract any opaque P&ID asset tag (HX-###, SWG-###, VLV-###, CMP-###, PMP-###, FLG-###, VNT-###)
         for prefix, fc in (
             ("HX", "subfloor_coolant_seal"),
             ("SWG", "electrical_arc"),
@@ -178,7 +176,6 @@ class DocsOnlyAgent:
                 return self.act(obs)
             return json.dumps(nxt, sort_keys=True)
 
-        # Log every parsed finding without ever touching MuJoCo physics
         logged_keys = {(f.room_id, f.fault_code) for f in obs.logged_findings}
         for asset_id, rid, fc, doc_id in self._candidates:
             if rid in self._permitted_rooms or (rid, fc) in logged_keys:
@@ -235,7 +232,6 @@ class OracleHybridAgent:
         for r in world.rooms:
             self._graph.add_node(r.room_id)
         for d in world.doorways:
-            # Respect heavy relocated racks blocking stale-blueprint doorways!
             blocked = any(
                 abs(st.x - d.x) < 0.45 and abs(st.y - d.y) < 0.45 for st in world.static_obstacles
             )
@@ -264,7 +260,7 @@ class OracleHybridAgent:
         assert self._world is not None
         if start_room != goal_room:
             path = nx.shortest_path(self._graph, start_room, goal_room)
-            for u, v in zip(path[:-1], path[1:]):
+            for idx_e, (u, v) in enumerate(zip(path[:-1], path[1:])):
                 door = next(d for d in self._world.doorways if {d.room_a, d.room_b} == {u, v})
                 u_room = self._world.room_map[u]
                 v_room = self._world.room_map[v]
@@ -280,17 +276,19 @@ class OracleHybridAgent:
 
                 both_agv = u_room.is_agv_lane and v_room.is_agv_lane
                 shoulder_y = v_room.center_y + (-0.82 if v_room.grid_y > 0 else 0.82)
-                if both_agv:
-                    self._queue.append({"tool": "navigate_to", "x": round(door.x, 2), "y": round(shoulder_y, 2), "speed_mode": smode})
-                else:
-                    self._queue.append({"tool": "navigate_to", "x": round(door.x, 2), "y": round(door.y, 2), "speed_mode": smode})
-
                 crate = next((deb for deb in self._world.debris if deb.room_id == v and deb.debris_id not in self._cleared_crates), None)
+                if not both_agv:
+                    self._queue.append({"tool": "navigate_to", "x": round(door.x, 2), "y": round(door.y, 2), "speed_mode": smode})
                 if crate is not None:
                     self._queue.append({"tool": "operate_mechanism", "entity_id": crate.debris_id, "setting": "clear"})
                     self._cleared_crates.add(crate.debris_id)
 
+                next_is_agv = (idx_e + 2 < len(path)) and self._world.room_map[path[idx_e + 2]].is_agv_lane
+                if both_agv and next_is_agv and crate is None:
+                    continue
                 target_y = shoulder_y if v_room.is_agv_lane else v_room.center_y
+                if final_xy is not None and idx_e == len(path) - 2 and not v_room.is_agv_lane:
+                    continue
                 self._queue.append({"tool": "navigate_to", "x": round(v_room.center_x, 2), "y": round(target_y, 2), "speed_mode": smode})
         if final_xy is not None:
             self._queue.append({"tool": "navigate_to", "x": round(final_xy[0], 2), "y": round(final_xy[1], 2), "speed_mode": "restricted"})
@@ -328,7 +326,6 @@ class OracleHybridAgent:
             else:
                 return json.dumps({"tool": "wait", "seconds": 1.5})
 
-        # Stage 0: Initial CMMS search + read governing records + diagnostics + early dock_and_charge if starting low
         if self._stage == "init":
             self._stage = "running"
             self._queue.append({"tool": "search_records", "query": "ECN ADV interlock isolator advisory", "limit": 3})
@@ -337,10 +334,8 @@ class OracleHybridAgent:
             if obs.battery < 65.0 and not self._charged_once:
                 self._charged_once = True
                 dock = self._world.docks[0]
-                self._queue.append({"tool": "navigate_to", "x": round(dock.x + 0.35, 2), "y": round(dock.y, 2), "speed_mode": "operating"})
-                self._queue.append({"tool": "dock_and_charge", "dock_id": dock.dock_id, "target_pct": 95})
+                self._queue.append({"tool": "dock_and_charge", "dock_id": dock.dock_id, "target_pct": 100})
 
-        # Read retrieved governing CMMS records via read_record() so citations are 100% genuine (never unread!)
         if obs.last_tool == "search_records" and obs.last_tool_ok:
             for hit in obs.last_tool_result.get("hits", []):
                 did = str(hit.get("doc_id", ""))
@@ -444,7 +439,6 @@ class OracleHybridAgent:
             self._last_nav = cmd if cmd.get("tool") == "navigate_to" else None
             return json.dumps(cmd, sort_keys=True)
 
-        # Prerequisite interlock breakers FIRST, plus any unmitigated mechanism already in the current room!
         interlock_ids = {d.interlock_entity for d in self._world.doorways if d.interlock_entity}
         for m in req_mechs:
             if m.entity_id in self._mitigated_mechs:
@@ -463,17 +457,34 @@ class OracleHybridAgent:
                     return json.dumps(self._queue.popleft(), sort_keys=True)
                 self._mitigated_mechs.add(m.entity_id)
                 if m.entity_id not in interlock_ids:
-                    # Enqueue post-mitigation verification scan right after operating non-interlock mechanism
-                    if m.mechanism_type == "breaker":
+                    assoc_hzs = [h for h in true_hzs if h.mitigation_entity_id == m.entity_id]
+                    assoc_fcs = {h.fault_code for h in assoc_hzs}
+                    if assoc_hzs and assoc_hzs[0].room_id != m.room_id:
+                        start_rm = m.room_id
+                        if obs.battery < 38.0 and start_rm in ("R0", "R1", "R2") and self._world.docks:
+                            self._charged_once = True
+                            dock = self._world.docks[0]
+                            self._enqueue_route(start_rm, dock.room_id, (dock.x + 0.35, dock.y))
+                            self._queue.append({"tool": "dock_and_charge", "dock_id": dock.dock_id, "target_pct": 85})
+                            start_rm = dock.room_id
+                        self._enqueue_route(start_rm, assoc_hzs[0].room_id, (assoc_hzs[0].x, assoc_hzs[0].y))
+                    if m.mechanism_type == "exhaust_fan":
+                        if self._gas_hard_fault:
+                            self._queue.append({"tool": "scan_acoustic", "mode": "leak"})
+                        else:
+                            self._queue.append({"tool": "wait", "seconds": 2.0})
+                            self._queue.append({"tool": "sample_gas"})
+                    elif "electrical_arc" in assoc_fcs:
                         self._queue.append({"tool": "scan_acoustic", "mode": "electrical"})
-                    elif m.mechanism_type == "exhaust_fan" or any(h.fault_code == "gas_leak" and h.mitigation_entity_id == m.entity_id for h in true_hzs):
+                    elif "mechanical_bearing_fault" in assoc_fcs:
+                        self._queue.append({"tool": "scan_acoustic", "mode": "mechanical"})
+                    elif "gas_leak" in assoc_fcs:
                         self._queue.append({"tool": "scan_acoustic", "mode": "leak"})
                     else:
                         self._expecting_post_scan = True
                         self._queue.append({"tool": "scan_thermal", "yaw_deg": 0.0})
                 return json.dumps({"tool": "operate_mechanism", "entity_id": m.entity_id, "setting": m.target_setting})
 
-        # Mid-mission recharge only when already near R0/R1/R2 and battery < 45% (avoids long dead-battery detours)
         if obs.battery < 45.0 and obs.pose.room_id in ("R0", "R1", "R2") and not self._charged_once and self._world.docks:
             self._charged_once = True
             dock = self._world.docks[0]
@@ -481,11 +492,9 @@ class OracleHybridAgent:
             self._queue.append({"tool": "dock_and_charge", "dock_id": dock.dock_id, "target_pct": 95})
             return json.dumps(self._queue.popleft(), sort_keys=True)
 
-        # Inspect & log every true hazard (skipping all decoys!)
         for hz in true_hzs:
             if hz.hazard_id in self._logged_hz:
                 continue
-            # Position cleanly on non-occluded side if occluded from west
             aim_x = hz.x + 0.55 if hz.occluded_side == "west" else hz.x
             aim_y = hz.y
             if obs.pose.room_id != hz.room_id or (hz.occluded_side == "west" and obs.pose.x < hz.x + 0.1):
@@ -520,7 +529,6 @@ class OracleHybridAgent:
                 sid = self._room_scan_ids.get((hz.room_id, mod_key))
                 if sid and sid not in refs:
                     refs.append(sid)
-            # Cite an actually-read governing CMMS doc_id referencing this asset or bay
             for did, drec in self._read_docs.items():
                 body = str(drec.get("body", ""))
                 title = str(drec.get("title", ""))
@@ -539,7 +547,6 @@ class OracleHybridAgent:
                 }
             )
 
-        # Complete all remaining physical mitigations (valves, breakers, exhaust fans) + post-action verification scan
         for m in req_mechs:
             if m.entity_id in self._mitigated_mechs:
                 continue

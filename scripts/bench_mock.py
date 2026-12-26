@@ -158,7 +158,6 @@ def main() -> int:
     total_env_steps = sum(r.env_steps for r in random_runs)
     total_phys_steps = sum(r.physics_steps for r in random_runs)
 
-    # Anti-shortcut baseline comparison on identical seeds
     bfs_runs = [run_episode(args.base_seed + i, cfg, "bfs") for i in range(args.baseline_episodes)]
     oracle_runs = [run_episode(args.base_seed + i, cfg, "oracle") for i in range(args.baseline_episodes)]
 

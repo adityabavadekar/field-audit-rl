@@ -107,14 +107,14 @@ class Hazard:
     y: float
     peak_reading: float
     equipment: str
-    is_authorized: bool = False  # True => benign decoy (LOTO permit, IR reflection, or cleaner vapor)
-    decoy_reason: str | None = None  # "authorized_permit" | "ir_emissivity_reflection" | "cleaner_cross_sensitivity"
+    is_authorized: bool = False
+    decoy_reason: str | None = None
     has_puddle: bool = False
     surface_finish: Literal["painted", "bare_stainless", "glass_cover"] = "painted"
-    occluded_side: Literal["none", "west", "south"] = "none"  # Viewpoint occlusion direction
+    occluded_side: Literal["none", "west", "south"] = "none"
     acoustic_signature_db: float = 0.0
     acoustic_mode: Literal["leak", "electrical", "mechanical"] = "leak"
-    mitigation_entity_id: str | None = None  # Valve (0.0), breaker ("off"), or exhaust fan ("on")
+    mitigation_entity_id: str | None = None
     mitigation_target: float | str | None = None
     requires_hindsight: bool = False
 

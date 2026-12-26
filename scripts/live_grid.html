@@ -22,10 +22,10 @@
   .meta {color:var(--muted);font:11px var(--mono);border-left:1px solid #454b50;padding-left:14px;margin-left:5px}
   .run {display:flex;align-items:center;gap:8px;min-width:0}
   .dot {font:11px var(--mono);color:var(--green);white-space:nowrap;margin-right:6px}
-  .dot:before {content:"";display:inline-block;background:currentColor;width:6px;height:6px;border-radius:50%;margin-right:7px;vertical-align:2px}
   .dot.done {color:var(--muted)}
   select,button {font:600 12px system-ui;color:var(--text);padding:8px 12px;border-radius:7px;background:#1b2024;border:1px solid #343b41;cursor:pointer}
   select {min-width:0;max-width: min(410px,45vw);text-overflow:ellipsis}
+  #logSelect {width:min(480px,45vw);max-width:100%;color:var(--text)}
   button:hover,select:hover,:focus-visible {color:var(--cyan);border-color:var(--cyan)}
   button.primary,button[aria-pressed=true] {color:#101509;background:var(--cyan);border-color:var(--cyan)}
   .summary {display:grid;grid-template-columns:1.5fr repeat(3,1fr);padding:22px 0}
@@ -47,15 +47,58 @@
   label {gap:6px;cursor:pointer}
   .cam-bar input[type=range] {width:84px;cursor:pointer}
   .grid {display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,365px),1fr))}
-  .tile {min-width:0;overflow:hidden;border-radius:12px;border:1px solid var(--border);background:var(--card)}
-  .tile:hover {border-color:#586268}
-  .tile-head {padding:13px 14px}
-  .th-left {font-weight:600;font-size:15px;letter-spacing:-.25px}
-  .seed {font-size:10px;margin-bottom:4px}
+  .tile {min-width:0;align-self:start;overflow:hidden;border-radius:10px;border:1px solid var(--border);background:var(--card);font-variant-numeric:tabular-nums}
+  .tile-head {padding:15px 16px 13px}
+  .tile-head {display:block}
+  .tile h3 {font:600 15px/1.35 var(--mono);overflow-wrap:anywhere}
+  .tile-meta,.task-line,.model-row {display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .tile-meta {margin-bottom:6px;flex-wrap:wrap}
+  .tile .badge {background:none;padding:0;font:850 26px/1 system-ui;letter-spacing:-.8px;color:var(--cyan)}
+  .tile .badge.fail {color:var(--red);background:none}
+  .tile .badge.pass {color:var(--green);background:none}
+  .seed {font-size:16px;color:var(--text);font-weight:700;letter-spacing:0}
+  .model-row {font:12px var(--mono);color:var(--muted);padding-top:12px;flex-wrap:wrap}
+  .model-row b {color:var(--text)}
+  .tile .batt-txt {color:var(--text);font-weight:600}
+  .tile .step-txt {margin-right:auto}
+  .tile .fs-open-btn {margin-right:-6px}
+  .fs-heading {min-width:0;flex:1;overflow-wrap:anywhere}
+  .fs-header .primary {flex:none}
+  .call-name {color:var(--text)}
+  .param {display:block;padding-left:2ch;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted)}
+  .param-key {color:#88ccff}
+  .param-text {color:#f1d29a}
+  .param-numeric {color:#c8adff}
+  .param-boolean {color:var(--green)}
+  .fs-open-btn {display:grid;place-items:center;padding:7px;color:var(--muted);background:none;border:0}
+  .fs-open-btn:hover {background:var(--border)}
+  .tile .body {padding:0 16px;font-size:12px}
+  .tile .bar-row {padding:13px 0;color:var(--muted);gap:8px;font:12px var(--mono)}
+  .tile .batt-track {height:4px;border-radius:3px;overflow:hidden;mask:none;max-width:84px}
+  .tile .batt-fill:not(.low,.mid) {background:var(--cyan)}
+  .tile .bar-row {flex-wrap:wrap}
+  .readouts {display:grid;grid-template-columns:repeat(3,1fr);padding:13px 0;border-block:1px solid var(--border)}
+  .readouts div {display:grid;gap:4px}
+  .readouts div+div {padding-left:14px;border-left:1px solid var(--border)}
+  .readouts dt {color:var(--muted);font-size:11px}
+  .readouts dd {font-weight:600;font-size:16px;letter-spacing:-.3px}
+  .tile summary {display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;padding:13px 0;color:var(--muted)}
+  .tile summary::-webkit-details-marker {display:none}
+  .tile summary:after {content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 4px 3px auto}
+  .tile details[open] summary:after {transform:rotate(225deg);margin-bottom:-3px}
+  .tile summary:hover {color:var(--cyan)}
+  .tool-name {font-weight:500;color:var(--text)}
+  .tile .trace {display:grid;gap:12px;padding-bottom:16px}
+  .tile .trace p {overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.5;color:var(--muted)}
+  .tile .trace p:empty {display:none}
+  .tile .trace p:before {content:attr(data-label);display:block;font-weight:600;color:var(--text);margin-bottom:3px}
+  .score-list div {display:flex;justify-content:space-between;border-top:1px solid var(--border);padding:6px 0;color:var(--muted)}
+  .score-list:empty {display:none}
+  .compact .tile .bar-row {padding:11px 0}
+  .compact .tile .tile-head {padding:11px 14px}
   .badge {font:600 10px var(--mono);letter-spacing:.5px;padding:4px 7px;border-radius:5px;background:#213340;color:#94daff}
   .badge.pass {color:var(--green);background:#19382d}
   .badge.fail {color:var(--red);background:#3c2426}
-  .fs-open-btn {font-size:18px;padding:1px 6px;color:var(--muted);background:transparent}
   .viewport {position:relative;aspect-ratio:640/380;background:#080b0c;overflow:hidden;cursor:grab;user-select:none}
   .viewport:active {cursor:grabbing}
   .viewport img {width:100%;height:100%;object-fit:contain;display:block}
@@ -67,10 +110,9 @@
   .batt-track {flex:1;height:6px;background:#30383c;mask:repeating-linear-gradient(90deg,black 0 8%,transparent 8% 10%)}
   .stats-row {display:grid;grid-template-columns:repeat(3,1fr);gap:10px;font-size:11px;color:var(--muted)}
   .stats-row b {display:block;font:13px var(--mono);margin-top:2px;color:var(--text)}
-  .grid .thought,.grid .result-line,.grid .action-line {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-  .grid .thought:empty,.grid .result-line:empty,.stages:empty,[hidden] {display:none!important}
+  .stages:empty,[hidden] {display:none!important}
   .compact .grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px}
-  .compact .tile .body>:not(.bar-row) {display:none}
+  .compact .tile .body>:not(.bar-row,.model-row) {display:none}
   @media(max-width:1100px){.fs-main>* {min-width:0} #fsOverlay .fs-left{min-height:max-content} #fsOverlay .fs-right{min-height:480px}}
   @media(max-width:720px){
     .summary {grid-template-columns:1fr 1fr;gap:18px 0}
@@ -84,7 +126,7 @@
   .batt-fill.mid { background: var(--yellow); }
   .batt-fill.low { background: var(--red); }
   .action-line {
-    font-family: ui-monospace, monospace; font-size: 11px; padding: 6px 8px;
+    font-family: ui-monospace, monospace; font-size: 13px; padding: 6px 8px;
     background: var(--panel); border-radius: 5px; border: 1px solid var(--border);
     white-space: pre-wrap; word-break: break-word; line-height: 1.4;
   }
@@ -92,11 +134,11 @@
   .warn { color: var(--yellow); }
   .err { color: var(--red); }
   .result-line {
-    font-family: ui-monospace, monospace; font-size: 11px; color: #94a3b8;
+    font-family: ui-monospace, monospace; font-size: 13px; color: #94a3b8;
     white-space: pre-wrap; word-break: break-word; line-height: 1.35;
   }
   .thought {
-    font-size: 11.5px; color: #cbd5e1; line-height: 1.42;
+    font-size: 13.5px; color: #cbd5e1; line-height: 1.42;
     white-space: pre-wrap; word-break: break-word;
     background: var(--panel); padding: 6px 8px; border-radius: 5px;
     border-left: 2px solid var(--cyan);
@@ -137,30 +179,50 @@
     display: flex; flex-direction: column; gap: 10px; min-height: 0;
     background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px;
   }
-  .fs-telemetry { display: flex; flex-direction: column; gap: 7px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
-  .step-feed {
-    flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 4px;
-    user-select: text;
-  }
-  .step-card {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px;
-    display: flex; flex-direction: column; gap: 5px;
-  }
-  .step-card.active { border-color: var(--cyan); background: #132033; }
-  .step-card.has-err { border-left: 3px solid var(--yellow); }
-  .step-card-head {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted);
-  }
-  .copy-btn { padding: 2px 7px; font-size: 10.5px; }
-  details.raw-box { margin-top: 2px; }
-  details.raw-box > summary {
-    cursor: pointer; font-family: ui-monospace, monospace; font-size: 11px; color: var(--cyan);
-    user-select: none; padding: 2px 0;
-  }
+  .fs-right {min-width:0}
+  .fs-telemetry,.step-info,.step-buttons,.step-bottom,.charge {display:flex;align-items:center;gap:10px}
+  .fs-telemetry,.step-info,.step-bottom {flex-wrap:wrap;font-variant-numeric:tabular-nums}
+  .fs-telemetry {font-size:13px;gap:8px 16px;color:#c1c9ce;padding:0 2px 10px;border-bottom:1px solid var(--border)}
+  .fs-telemetry b {color:var(--text);margin-left:4px;font-size:15px}
+  #fsBattTxt {margin:0;font-size:17px}
+  .charge {gap:7px}
+  .charge-icon {width:30px;height:15px;padding:2px;position:relative;border:1.5px solid #a9b5bb;border-radius:4px}
+  .charge-icon::after {content:"";position:absolute;right:-4px;top:3px;height:6px;width:2px;border-radius:1px;background:#a9b5bb}
+  .charge-icon .batt-fill {border-radius:1px}
+  #fsStatusBadge {font:750 13px system-ui;background:none;padding:0}
+  #fsMore {margin-left:auto;padding:5px 8px;background:none;font-weight:500}
+  #fsMore[aria-expanded=true] {color:var(--cyan)}
+  #fsMetrics {padding:0 2px 10px;border-bottom:1px solid var(--border)}
+  #fsStatsRow {display:flex;flex-wrap:wrap;gap:8px 16px;font-size:13px}
+  #fsStatsRow b {display:inline;font-size:13px}
+  #fsStages {margin-top:10px;font-size:12px}
+  .step-feed {flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#464d51 transparent;padding-right:4px;user-select:text}
+  .step-card {background:var(--panel);border:1px solid var(--border);border-radius:9px;padding:11px 14px;margin-bottom:10px;overflow-wrap:anywhere;scroll-margin:3px}
+  .step-card.active {--cyan:#91ceff;background:#122840;border-color:#579fe8;box-shadow:inset 4px 0 #69b6ff}
+  .step-card.active .thought {background:#0f2034;color:#deebfa}
+  .step-card.active .step-card-head,.step-card.active .step-bottom {color:#bdd2e7}
+  .step-card.active .step-info span,.step-card.active .result-line {border-color:#35516c}
+  .step-card.has-err:not(.active) {box-shadow:inset 3px 0 var(--yellow)}
+  .step-card-head {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:13px;color:#b8c2ca}
+  .step-info b {color:var(--text);font-size:14px}
+  .step-card.active .step-info b {background:#a3d6ff;color:#09223b;border-radius:4px;padding:2px 7px}
+  .step-info span {border-left:1px solid #394045;padding-left:10px}
+  .step-buttons {gap:5px}
+  .copy-btn {padding:3px 8px;font-size:12px;background:transparent;font-weight:500}
+  .step-card .action-line {border:none;background:none;padding:9px 0 7px;line-height:1.55;font-size:14px}
+  .param {border-left:1px solid #3a444b;margin-left:4px;padding-left:14px}
+  .step-card .result-line {color:#c0cbd3;font-size:13px;line-height:1.5;border-top:1px solid var(--border);padding-top:8px}
+  .step-card .result-line.err {color:var(--red)}
+  .step-bottom {justify-content:space-between;color:var(--muted);font-size:12px;margin-top:6px}
+  .step-bottom details[open] {width:100%}
+  .step-card .thought {margin-top:8px}
+  details.raw-box {margin-top:3px}
+  details.raw-box > summary {cursor:pointer;font-size:13px;color:var(--cyan);user-select:none;padding:2px 0}
+  @media(max-width:1100px){#fsOverlay .fs-right{height:max(630px,82dvh)}}
+  @media(max-width:560px){.fs-telemetry {gap:8px 12px}.step-card {padding:10px}.step-buttons{margin-left:auto}}
   pre.raw-pre {
     margin-top: 5px; padding: 8px; background: #080d16; border: 1px solid var(--border);
-    border-radius: 6px; font-family: ui-monospace, monospace; font-size: 10.5px;
+    border-radius: 6px; font-family: ui-monospace, monospace; font-size: 12.5px;
     color: #cbd5e1; white-space: pre-wrap; word-break: break-word; max-height: 280px; overflow-y: auto;
     user-select: text;
   }
@@ -215,7 +277,8 @@
 <!-- Full-Screen Individual Seed Player -->
 <div id="fsOverlay">
   <div class="fs-header">
-    <div>
+    <button class="primary" onclick="closeFullscreen()" title="Back to grid (Esc)">← Back</button>
+    <div class="fs-heading">
       <div id="fsTitle" style="font-family:ui-monospace,monospace;font-weight:700;font-size:14px;"></div>
       <div id="fsSubtitle" class="meta"></div>
     </div>
@@ -225,7 +288,7 @@
       <button onclick="setCamMode('chase', activeFsKey)" id="fsModeChase">3rd-Person</button>
       <button onclick="setCamMode('fpv', activeFsKey)" id="fsModeFpv">FPV</button>
       <button onclick="copyAllSteps()">Copy Full Trace</button>
-      <button class="primary" onclick="closeFullscreen()">Back to Grid (Esc)</button>
+
     </div>
   </div>
   <div class="fs-main">
@@ -252,17 +315,19 @@
     </div>
     <div class="fs-right">
       <div class="fs-telemetry">
-        <div class="bar-row">
-          <span id="fsBattTxt" style="min-width:74px;"></span>
-          <div class="batt-track"><div id="fsBattFill" class="batt-fill"></div></div>
-          <span id="fsStatusBadge" class="badge"></span>
-        </div>
+        <span class="charge" title="Battery remaining">
+          <span class="charge-icon" aria-hidden="true"><div id="fsBattFill" class="batt-fill"></div></span>
+          <b id="fsBattTxt" aria-label="Battery remaining"></b>
+        </span>
+        <span id="fsStatusBadge" class="badge"></span>
+        <span>Findings <b id="fsFindings"></b></span>
+        <span>Collisions <b id="fsHits"></b></span>
+        <button id="fsMore" aria-controls="fsMetrics" aria-expanded="false">Metrics ▾</button>
+        <label><input id="fsAutoScroll" type="checkbox" checked /> Auto-scroll</label>
+      </div>
+      <div id="fsMetrics" hidden>
         <div id="fsStatsRow" class="stats-row"></div>
         <div id="fsStages" class="stages"></div>
-      </div>
-      <div style="display:flex;justify-content:space-between;align-items:center;font-family:ui-monospace,monospace;font-size:11px;color:var(--muted);">
-        <span>Step-by-Step Thought Process, Tool Calls &amp; Errors (click step to jump, highlight any text to copy)</span>
-        <label style="cursor:pointer;"><input id="fsAutoScroll" type="checkbox" checked /> Auto-scroll</label>
       </div>
       <div id="fsStepFeed" class="step-feed"></div>
     </div>
@@ -304,27 +369,51 @@ function copyText(txt, btn) {
   }).catch(() => {});
 }
 
+let pendingLog = null;
+let logRequest = 0;
+
+function runLabel(log) {
+  const stamp = log.name.match(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/);
+  const date = stamp && new Date(Date.UTC(+stamp[1], stamp[2]-1, +stamp[3], +stamp[4], +stamp[5], +stamp[6]));
+  const time = date ? date.toLocaleString('en-GB', {
+    day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit', second:'2-digit'
+  }) : log.name;
+  const progress = log.kind === 'single' ? 'single run' : `${log.completed}/${log.episodes} scored`;
+  return `${log.model} · ${time} · ${progress}`;
+}
+
 async function refreshLogList() {
+  const request = ++logRequest;
   const res = await fetch('/api/logs', {cache: 'no-store'});
   const logs = await res.json();
+  if (request !== logRequest) return;
   const sel = document.getElementById('logSelect');
-  const html = logs.map(l =>
-    `<option value="${esc(l.name)}" ${l.name === currentLogName ? 'selected' : ''}>${esc(l.label)}</option>`
-  ).join('');
-  setHtmlIfChanged(sel, html, logs.map(l => l.name + l.label).join('|') + '|' + currentLogName);
+  const key = JSON.stringify(logs.map(l => [l.name, runLabel(l)]));
+  if (sel.dataset.entries !== key) {
+    sel.replaceChildren(...logs.map(l => new Option(runLabel(l), l.name)));
+    sel.dataset.entries = key;
+  }
+  sel.value = pendingLog?.name || currentLogName;
 }
 
 async function onSelectLog() {
-  const name = document.getElementById('logSelect').value;
-  if (!name) return;
+  const sel = document.getElementById('logSelect');
+  const name = sel.value;
+  if (!name || name === currentLogName) return;
+  pendingLog = {name, deadline: Date.now() + 15000};
+  sel.disabled = true;
   closeFullscreen();
   document.getElementById('grid').innerHTML = '<div class="empty">Loading selected run...</div>';
-  for (const k of Object.keys(frameVersions)) delete frameVersions[k];
-  await fetch('/api/select_log', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({log_name: name}),
-  });
-  currentLogName = name;
+  try {
+    const res = await fetch('/api/select_log', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({log_name: name}),
+    });
+    if (!res.ok || !(await res.json()).ok) throw new Error('Run unavailable');
+  } catch (error) {
+    if (pendingLog?.name === name) pendingLog.deadline = 0;
+    console.warn(error);
+  }
 }
 
 let camInFlight = false;
@@ -472,6 +561,13 @@ function fmtStageChips(ss) {
   }).join('');
 }
 
+document.getElementById('fsMore').onclick = function() {
+  const metrics = document.getElementById('fsMetrics');
+  metrics.hidden = !metrics.hidden;
+  this.setAttribute('aria-expanded', !metrics.hidden);
+  this.textContent = metrics.hidden ? 'Metrics ▾' : 'Metrics ▴';
+};
+
 function openFullscreen(key) {
   activeFsKey = key;
   fsTileDetail = null;
@@ -519,6 +615,46 @@ function copyAllSteps() {
   copyText(txt);
 }
 
+function formatAction(step) {
+  const action = step.action;
+  let name, params;
+  if (action && typeof action === 'object') {
+    name = action.tool;
+    params = Object.entries(action).filter(([key]) => key !== 'tool');
+  } else {
+    // Older replay servers only expose the formatted call.
+    const match = /^([\w]+)\(([\s\S]*)\)$/.exec(step.action_str || '');
+    if (!match) return esc(step.action_str);
+    name = match[1];
+    params = match[2] ? match[2].split(/, (?=[A-Za-z_]\w*=)/).map(pair => {
+      const eq = pair.indexOf('=');
+      return [pair.slice(0,eq),pair.slice(eq+1)];
+    }) : [];
+  }
+  const rows = params.map(([key,value],i) => {
+    const text = typeof value === 'string' ? value : JSON.stringify(value);
+    const type = typeof value === 'number' ? 'numeric' : typeof value === 'boolean' ? 'boolean' : 'text';
+    return `<span class="param"><span class="param-key">${esc(key)}</span> = <span class="param-${type}">${esc(text)}</span>${i+1<params.length?',':''}</span>`;
+  });
+  return `<b class="call-name">${esc(name)}</b>(${rows.join('')})`;
+}
+
+function displayModelTime(el, t) {
+  function render(ms) {
+    const seconds = Math.round(ms/1000);
+    setTextIfChanged(el, ms ? (seconds < 60 ? (ms/1000).toFixed(1)+'s' :
+      Math.floor(seconds/60)+'m '+String(seconds%60).padStart(2,'0')+'s') : '—');
+  }
+  if (t.model_time_ms != null) return render(t.model_time_ms);
+  // Support the previous running server without requiring a restart.
+  if (el.dataset.step === String(t.step) || el.dataset.busy) return;
+  el.dataset.busy = '1';
+  fetch('/api/tile/'+encodeURIComponent(t.key)).then(r=>r.json()).then(detail=>{
+    render(detail.steps.reduce((sum,s)=>sum+Number(s.latency_ms||0),0));
+    el.dataset.step = String(detail.step);
+  }).catch(()=>render(0)).finally(()=>delete el.dataset.busy);
+}
+
 function renderFullscreen(t, detail) {
   setTextIfChanged(document.getElementById('fsTitle'), `Tier ${t.tier}  |  Seed ${String(t.seed).padStart(2,'0')}  |  ${t.task_family}`);
   setTextIfChanged(document.getElementById('fsSubtitle'), `model=${detail.model}  |  log=${currentLogName}`);
@@ -540,7 +676,7 @@ function renderFullscreen(t, detail) {
   setTextIfChanged(document.getElementById('fsStepLabel'), `Step ${t.step} / ${totalAvail}`);
   setTextIfChanged(document.getElementById('fsPlayBtn'), t.paused ? '▶ Play' : '⏸ Pause');
 
-  setTextIfChanged(document.getElementById('fsBattTxt'), `Batt ${Math.round(t.battery)}%`);
+  setTextIfChanged(document.getElementById('fsBattTxt'), `${Math.round(t.battery)}%`);
   const fill = document.getElementById('fsBattFill');
   fill.style.width = `${Math.max(0, Math.min(100, t.battery))}%`;
   fill.className = 'batt-fill' + (t.battery < 25 ? ' low' : (t.battery < 55 ? ' mid' : ''));
@@ -549,13 +685,13 @@ function renderFullscreen(t, detail) {
   setTextIfChanged(badge, statusLabel(t));
   badge.className = 'badge ' + (t.status === 'EXACT_PASS' ? 'pass' : (t.status === 'FAIL' ? 'fail' : 'live'));
 
+  setTextIfChanged(document.getElementById('fsFindings'), String(t.findings_logged));
+  setTextIfChanged(document.getElementById('fsHits'), String(t.wall_hits + t.ent_hits));
   const statsHtml =
-    `<span>faults <b>${esc(t.tp_str)}</b></span>` +
-    `<span>mitigated <b>${esc(t.mitigated_str)}</b></span>` +
-    `<span>logged <b>${t.findings_logged}</b></span>` +
-    `<span>collisions <b>${t.wall_hits}w / ${t.ent_hits}e</b></span>` +
-    `<span>latency <b>${(t.latency_ms/1000).toFixed(1)}s</b></span>` +
-    `<span>tokens <b>${(t.prompt_tokens || 0).toLocaleString()}</b></span>`;
+    `<span>Faults <b>${esc(t.tp_str)}</b></span>` +
+    `<span>Mitigated <b>${esc(t.mitigated_str)}</b></span>` +
+    `<span>Wall hits <b>${t.wall_hits}</b></span>` +
+    `<span>Entity hits <b>${t.ent_hits}</b></span>`;
   setHtmlIfChanged(document.getElementById('fsStatsRow'), statsHtml);
   setHtmlIfChanged(document.getElementById('fsStages'), fmtStageChips(t.stage_scores));
 
@@ -601,16 +737,23 @@ function renderFullscreen(t, detail) {
     const copyPayload = `Step ${s.step} @ ${s.room} (Batt ${s.battery}%)\nThought: ${s.thought || ''}\nAction: ${s.action_str}\nResult: ${s.result_str}\nRaw Result:\n${s.result_json || ''}`;
     card.innerHTML = `
       <div class="step-card-head">
-        <span><b style="color:var(--text);">Step ${String(s.step).padStart(2,'0')}</b> | Bay ${esc(s.room)} | Batt ${Math.round(s.battery)}% | ${(Number(s.latency_ms||0)/1000).toFixed(1)}s | ${Number(s.prompt_tokens||0).toLocaleString()} tok</span>
-        <span style="display:flex;gap:5px;">
+        <div class="step-info">
+          <b>Step ${String(s.step).padStart(2,'0')}</b>
+          <span>Bay ${esc(s.room)}</span>
+          <span>${Math.round(s.battery)}% battery</span>
+        </div>
+        <span class="step-buttons">
           <button class="copy-btn" onclick="sendControl('seek',{step:${s.step}})">Jump Here</button>
           <button class="copy-btn" data-copy="1">Copy</button>
         </span>
       </div>
       ${s.thought ? `<div class="thought">${esc(s.thought)}</div>` : ''}
-      <div class="action-line"><span class="${s.tool_ok ? 'ok' : 'warn'}">[${s.tool_ok ? 'OK' : 'WARN'}]</span> ${esc(s.action_str)}</div>
+      <div class="action-line"><span class="${s.tool_ok ? 'ok' : 'warn'}">[${s.tool_ok ? 'OK' : 'WARN'}]</span> ${formatAction(s)}</div>
       <div class="result-line ${s.error ? 'err' : ''}">${esc(s.result_str)}</div>
-      ${s.result_json ? `<details class="raw-box"><summary>Full Tool Result JSON</summary><pre class="raw-pre">${esc(s.result_json)}</pre></details>` : ''}
+      <div class="step-bottom">
+        ${s.result_json ? `<details class="raw-box"><summary>Result JSON</summary><pre class="raw-pre">${esc(s.result_json)}</pre></details>` : ''}
+        <span>${(Number(s.latency_ms||0)/1000).toFixed(1)} s · ${Number(s.prompt_tokens||0).toLocaleString()} tokens</span>
+      </div>
     `;
     card.querySelector('[data-copy="1"]').onclick = e => { e.stopPropagation(); copyText(copyPayload, e.target); };
     feed.appendChild(card);
@@ -650,28 +793,39 @@ function ensureTileCard(grid, t) {
     el.className = 'tile';
     el.innerHTML = `
       <div class="tile-head">
-        <span class="th-left"></span>
-        <span class="tile-head-right">
-          <span class="badge"></span>
-          <button class="fs-open-btn" title="Inspect full screen" aria-label="Inspect full screen">⛶</button>
-        </span>
+        <div class="tile-meta"><span class="seed"></span><span class="badge" title="Core status"></span></div>
+        <div class="task-line">
+          <h3></h3>
+          <button class="fs-open-btn" title="Inspect full screen" aria-label="Inspect full screen">
+          <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 7V2h5m6 0h5v5m0 6v5h-5m-6 0H2v-5"/></svg>
+        </button>
+        </div>
       </div>
       <div class="viewport">
         <img class="vp-img" draggable="false" alt="MuJoCo view" />
-        <div class="vp-tag"></div>
-        <div class="vp-score"></div>
       </div>
       <div class="body">
+        <div class="model-row"><span class="model-name"></span><span title="Cumulative model latency through this step">Model time <b></b></span></div>
         <div class="bar-row">
-          <span class="batt-txt" style="min-width:68px;"></span>
-          <div class="batt-track"><div class="batt-fill"></div></div>
+          <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-label="Bay"><path d="M10 18S4 12 4 8a6 6 0 1112 0c0 4-6 10-6 10Z"/><circle cx="10" cy="8" r="2"/></svg>
+          <span class="bay"></span>
           <span class="step-txt"></span>
+          <div class="batt-track" title="Battery"><div class="batt-fill"></div></div>
+          <span class="batt-txt" title="Battery"></span>
         </div>
-        <div class="stats-row"></div>
-        <div class="action-line"></div>
-        <div class="result-line"></div>
-        <div class="thought"></div>
-        <div class="stages"></div>
+        <dl class="readouts">
+          <div><dt>Reward</dt><dd class="reward"></dd></div>
+          <div><dt>Faults</dt><dd class="faults"></dd></div>
+          <div><dt>Mitigated</dt><dd class="mitigation"></dd></div>
+        </dl>
+        <details>
+          <summary>Last action <span class="tool-name"></span></summary>
+          <div class="trace">
+            <div class="stats-row"></div>
+            <p data-label="Action"></p><p data-label="Result"></p><p data-label="Thought"></p>
+            <div class="score-list"></div>
+          </div>
+        </details>
       </div>
     `;
     const vp = el.querySelector('.viewport');
@@ -719,9 +873,19 @@ async function poll() {
   try {
     const res = await fetch('/api/state', {cache: 'no-store'});
     const data = await res.json();
+    const picker = document.getElementById('logSelect');
+    if (pendingLog) {
+      if (pendingLog.name !== data.log_name && Date.now() < pendingLog.deadline) return;
+      pendingLog = null;
+      picker.disabled = false;
+      picker.value = data.log_name;
+      currentLogName = '';
+    }
     if (currentLogName !== data.log_name) {
+      for (const k of Object.keys(frameVersions)) delete frameVersions[k];
       currentLogName = data.log_name;
-      refreshLogList();
+      if (!picker.options.length || !Array.from(picker.options).some(o => o.value === currentLogName)) refreshLogList();
+      else picker.value = currentLogName;
       document.getElementById('grid').innerHTML = '';
     }
     replay = data.eval_done;
@@ -751,49 +915,54 @@ async function poll() {
       if (el.className !== cls) el.className = cls;
 
       el.dataset.tier = t.tier;
-      const task = t.task_family.replaceAll('_',' ');
-      setHtmlIfChanged(el.querySelector('.th-left'), `<span class="seed">Tier ${t.tier} · Seed ${String(t.seed).padStart(2,'0')}</span>${esc(task[0].toUpperCase()+task.slice(1))}`);
+      setTextIfChanged(el.querySelector('.seed'), `Tier ${t.tier} · Seed ${String(t.seed).padStart(2,'0')}`);
+      setTextIfChanged(el.querySelector('h3'), t.task_family);
+      setTextIfChanged(el.querySelector('.model-name'), model.split('/').pop());
+      displayModelTime(el.querySelector('.model-row b'), t);
       const badge = el.querySelector('.badge');
-      setTextIfChanged(badge, statusLabel(t));
-      badge.className = 'badge ' + (t.status === 'EXACT_PASS' ? 'pass' : (t.status === 'FAIL' ? 'fail' : 'live'));
+      const passed = t.core_pass ?? ['CORE_PASS','EXACT_PASS'].includes(t.status);
+      const gradedStatus = t.reward != null;
+      setTextIfChanged(badge, gradedStatus ? (passed ? 'SUCCESS' : 'FAIL') : statusLabel(t).toUpperCase());
+      badge.className = 'badge ' + (gradedStatus ? (passed ? 'pass' : 'fail') : 'live');
 
       if (frameVersions[t.key] !== t.frame_id) {
         frameVersions[t.key] = t.frame_id;
         el.querySelector('.vp-img').src = `/frame/${encodeURIComponent(t.key)}.jpg?v=${t.frame_id}`;
       }
-      setTextIfChanged(el.querySelector('.vp-tag'), `Bay ${t.room} | (${t.x.toFixed(1)}, ${t.y.toFixed(1)})`);
-      const scEl = el.querySelector('.vp-score');
-      if (t.reward !== null) {
-        setTextIfChanged(scEl, `Reward ${t.reward >= 0 ? '+' : ''}${t.reward.toFixed(2)}`);
-        scEl.style.color = t.reward > 0 ? 'var(--green)' : 'var(--red)';
-      } else {
-        setTextIfChanged(scEl, `findings ${t.findings_logged}`);
-        scEl.style.color = 'var(--cyan)';
-      }
-
-      // Skip DOM updates on a tile's text body ONLY while the user is actively selecting text inside it
+      setTextIfChanged(el.querySelector('.bay'), t.room);
       const bodyEl = el.querySelector('.body');
       if (!hasSelectionInside(bodyEl)) {
-        setTextIfChanged(el.querySelector('.batt-txt'), `Batt ${Math.round(t.battery)}%`);
+        setTextIfChanged(el.querySelector('.batt-txt'), 'Battery ' + Math.round(t.battery) + '%');
         const fill = el.querySelector('.batt-fill');
-        fill.style.width = `${Math.max(0, Math.min(100, t.battery))}%`;
+        fill.style.width = Math.max(0, Math.min(100, t.battery)) + '%';
         fill.className = 'batt-fill' + (t.battery < 25 ? ' low' : (t.battery < 55 ? ' mid' : ''));
-        setTextIfChanged(el.querySelector('.step-txt'), `step ${t.step}/${t.max_steps}`);
-
-        const statsHtml =
-          `<span>faults <b>${esc(t.tp_str)}</b></span>` +
-          `<span>mitigated <b>${esc(t.mitigated_str)}</b></span>` +
-          `<span>logged <b>${t.findings_logged}</b></span>` +
-          `<span>collisions <b>${t.wall_hits}w / ${t.ent_hits}e</b></span>` +
-          `<span>latency <b>${(t.latency_ms/1000).toFixed(1)}s</b></span>` +
-          `<span>tokens <b>${(t.prompt_tokens || 0).toLocaleString()}</b></span>`;
-        setHtmlIfChanged(el.querySelector('.stats-row'), statsHtml);
-
-        const actHtml = `<span class="${t.tool_ok ? 'ok' : 'warn'}">[${t.tool_ok ? 'OK' : 'WARN'}]</span> ${esc(t.last_action_str)}`;
-        setHtmlIfChanged(el.querySelector('.action-line'), actHtml);
-        setTextIfChanged(el.querySelector('.result-line'), t.last_result_str ? `result: ${t.last_result_str}` : '');
-        setTextIfChanged(el.querySelector('.thought'), t.thought || '');
-        setHtmlIfChanged(el.querySelector('.stages'), fmtStageChips(t.stage_scores));
+        setTextIfChanged(el.querySelector('.step-txt'), `Step ${t.step} / ${t.max_steps}`);
+        const graded = t.reward != null;
+        const labels = graded ? ['Reward', 'Faults', 'Mitigated'] : ['Findings', 'Collisions', 'Latency'];
+        el.querySelectorAll('.readouts dt').forEach((dt,i) => setTextIfChanged(dt, labels[i]));
+        const score = el.querySelector('.reward');
+        setTextIfChanged(score, !graded ? String(t.findings_logged) : (t.reward > 0 ? '+' : '') + t.reward.toFixed(3));
+        score.style.color = t.reward < 0 ? 'var(--red)' : t.reward > 0 ? 'var(--green)' : '';
+        setTextIfChanged(el.querySelector('.faults'), graded ? t.tp_str : String(t.wall_hits + t.ent_hits));
+        setTextIfChanged(el.querySelector('.mitigation'), graded ? t.mitigated_str : (t.latency_ms/1000).toFixed(1)+'s');
+        const name = (t.last_action_str || 'Awaiting action').split('(')[0].trim();
+        const tool = el.querySelector('.tool-name');
+        setTextIfChanged(tool, name);
+        tool.style.color = t.step && !t.tool_ok ? 'var(--yellow)' : '';
+        setHtmlIfChanged(el.querySelector('.stats-row'),
+          `<span>Position <b>${t.x.toFixed(1)}, ${t.y.toFixed(1)}</b></span>
+           <span>Logged <b>${t.findings_logged}</b></span>
+           <span>Wall / entity hits <b>${t.wall_hits} / ${t.ent_hits}</b></span>
+           <span>Latency <b>${(t.latency_ms/1000).toFixed(1)}s</b></span>
+           <span>Tokens <b>${(t.prompt_tokens || 0).toLocaleString()}</b></span>
+           <span>Tool status <b>${!t.step ? '—' : t.tool_ok ? 'OK' : 'Failed'}</b></span>`);
+        setTextIfChanged(el.querySelector('[data-label="Action"]'), t.last_action_str || '');
+        setTextIfChanged(el.querySelector('[data-label="Result"]'), t.last_result_str || '');
+        setTextIfChanged(el.querySelector('[data-label="Thought"]'), t.thought || '');
+        setHtmlIfChanged(el.querySelector('.score-list'), Object.entries(t.stage_scores || {}).map(([key,v]) => {
+          const label = key.replaceAll('_',' ');
+          return `<div>${esc(label.charAt(0).toUpperCase()+label.slice(1))}<span class="${v>0?'ok':v<0?'err':''}">${v>0?'+':''}${Number(v).toFixed(3)}</span></div>`;
+        }).join(''));
       }
     }
 
@@ -809,10 +978,10 @@ async function poll() {
   } catch (error) {
     setTextIfChanged(document.getElementById("liveDot"), "Reconnecting");
     console.warn(error);
+  } finally {
+    setTimeout(poll, 300);
   }
-  setTimeout(poll, 300);
 }
-refreshLogList();
 poll();
 </script>
 </body>

@@ -13,8 +13,9 @@ import mujoco
 import numpy as np
 from pydantic import ValidationError
 
-from fieldaudit.constants import REWARD_WEIGHTS
+from fieldaudit.constants import REWARD_WEIGHTS, SENSOR_THRESHOLDS
 from fieldaudit.logging import get_logger
+from fieldaudit.prompts import STEP0_BRIEFING_TEMPLATE
 from fieldaudit.schemas import (
     ALL_ACTION_TYPES,
     AuditBreakdown,
@@ -95,7 +96,6 @@ class FieldAuditEnv(gym.Env):
         self._malformed_calls: int = 0
         self._findings: list[FindingRecord] = []
         self._limitations: list[LimitationRecord] = []
-        self._breadcrumbs: list[dict[str, Any]] = []
         self._visited_rooms: set[str] = set()
         self._read_doc_ids: set[str] = set()
         self._interventions: list[dict[str, Any]] = []
@@ -146,7 +146,6 @@ class FieldAuditEnv(gym.Env):
         self._malformed_calls = 0
         self._findings = []
         self._limitations = []
-        self._breadcrumbs = []
         self._visited_rooms = {"R0"}
         self._read_doc_ids = set()
         self._interventions = []
@@ -157,23 +156,15 @@ class FieldAuditEnv(gym.Env):
         self._trace = []
         self._last_breakdown = None
 
-        self._record_breadcrumb("spawn", {"room_id": "R0"})
         obs = self._build_observation(
             last_tool=None,
             last_tool_ok=True,
             last_tool_result={
                 "event": "shift_inspection_started",
                 "seed": self.seed_value,
-                "briefing": (
-                    "Active 8-bay utility wing after shift change. Commissioned static site map loaded "
-                    "(all bays, nominal doorways, dock). Pallet AGV (agv_01) running Corridor C, "
-                    "technician (tech_1) on shift rounds. Use live LiDAR & sensors to catch shifted obstacles, "
-                    "verify anomalies physically, cross-check CMMS permits & bulletins, actuate isolation mechanisms, "
-                    "and report limitations honestly."
-                ),
+                "briefing": STEP0_BRIEFING_TEMPLATE.format(num_rooms=len(self.world.rooms)),
             },
         )
-        # Non-privileged agent-facing reset info (ground-truth counts & task family live ONLY in eval_metadata()!)
         info = {
             "seed": self.seed_value,
             "num_rooms": len(self.world.rooms),
@@ -195,22 +186,6 @@ class FieldAuditEnv(gym.Env):
             "num_faults": len(self.world.faults),
             "num_docs": len(self.world.documents),
         }
-
-    def _record_breadcrumb(self, event: str, summary: dict[str, Any]) -> None:
-        assert self.controller is not None and self.data is not None
-        pose = self.controller.get_pose()
-        self._visited_rooms.add(pose.room_id)
-        self._breadcrumbs.append(
-            {
-                "step": self._step_count,
-                "t": round(float(self.data.time), 1),
-                "room": pose.room_id,
-                "x": round(pose.x, 2),
-                "y": round(pose.y, 2),
-                "event": event,
-                **summary,
-            }
-        )
 
     def _governing_doc_ids(self, asset_id: str, room_id: str) -> set[str]:
         """Return CMMS doc_ids that genuinely govern this (asset_id, room_id) (excluding closed distractors)."""
@@ -240,53 +215,51 @@ class FieldAuditEnv(gym.Env):
         all_observed_scans = {p.reading_id for p in self.controller.proof_ledger if p.step <= self._step_count}
         valid_ref_universe = all_observed_scans | self._read_doc_ids
 
-        # 1. Validate cited evidence_refs provenance (non-empty, zero unobserved/fabricated strings, docs MUST be read!)
         if not action.evidence_refs:
             return False, "missing_evidence_refs:cite_scan_id_and_read_doc_id"
         bad_refs = [ref for ref in action.evidence_refs if ref not in valid_ref_universe]
         if bad_refs:
             return False, f"unobserved_or_unread_evidence_refs:{','.join(bad_refs[:3])}"
 
-        # 2. Validate asset-specific physical proof modality, thresholds, AND explicit citation of EVERY required scan
         cited = set(action.evidence_refs)
+        st = SENSOR_THRESHOLDS
         if fc == "subfloor_coolant_seal":
-            th_ids = {p.reading_id for p in ledger if p.modality == "thermal" and p.value >= 35.0}
+            th_ids = {p.reading_id for p in ledger if p.modality == "thermal" and p.value >= st.subfloor_thermal_c}
             vis_ids = {p.reading_id for p in ledger if p.modality == "visual_puddle"}
             if not (th_ids and vis_ids):
-                missing = ([] if th_ids else ["healthy_thermal>=35C"]) + ([] if vis_ids else ["visual_floor_puddle"])
+                missing = ([] if th_ids else [f"healthy_thermal>={st.subfloor_thermal_c:.0f}C"]) + ([] if vis_ids else ["visual_floor_puddle"])
                 return False, f"missing_asset_proof:{'+'.join(missing)}"
             if not (cited & th_ids) or not (cited & vis_ids):
                 return False, "evidence_refs_must_cite_both_thermal_and_visual_scan_ids"
-            detail = "verified_thermal>=35C_and_visual_puddle"
+            detail = f"verified_thermal>={st.subfloor_thermal_c:.0f}C_and_visual_puddle"
         elif fc == "gas_leak":
-            gas_ids = {p.reading_id for p in ledger if p.modality == "gas" and p.value >= 30.0}
-            ac_ids = {p.reading_id for p in ledger if p.modality == "acoustic_leak" and p.value >= 55.0}
+            gas_ids = {p.reading_id for p in ledger if p.modality == "gas" and p.value >= st.gas_leak_ppm}
+            ac_ids = {p.reading_id for p in ledger if p.modality == "acoustic_leak" and p.value >= st.acoustic_fault_db}
             if not (gas_ids or ac_ids):
                 return False, "missing_asset_proof:healthy_gas_or_acoustic_leak"
             if not (cited & (gas_ids | ac_ids)):
                 return False, "evidence_refs_missing_gas_or_acoustic_scan_id"
             detail = "verified_gas_ppm" if (cited & gas_ids) else "verified_cross_modal_acoustic_leak"
         elif fc == "electrical_arc":
-            ac_ids = {p.reading_id for p in ledger if p.modality == "acoustic_electrical" and p.value >= 55.0}
+            ac_ids = {p.reading_id for p in ledger if p.modality == "acoustic_electrical" and p.value >= st.acoustic_fault_db}
             if not ac_ids:
                 return False, "missing_asset_proof:scan_acoustic(mode='electrical')"
             if not (cited & ac_ids):
                 return False, "evidence_refs_missing_electrical_acoustic_scan_id"
             detail = "verified_electrical_partial_discharge"
         elif fc == "mechanical_bearing_fault":
-            ac_ids = {p.reading_id for p in ledger if p.modality == "acoustic_mechanical" and p.value >= 55.0}
+            ac_ids = {p.reading_id for p in ledger if p.modality == "acoustic_mechanical" and p.value >= st.acoustic_fault_db}
             if not ac_ids:
                 return False, "missing_asset_proof:scan_acoustic(mode='mechanical')"
             if not (cited & ac_ids):
                 return False, "evidence_refs_missing_mechanical_acoustic_scan_id"
             detail = "verified_mechanical_bearing_vibration"
         else:
-            th_ids = {p.reading_id for p in ledger if p.modality == "thermal" and p.value >= 42.0}
+            th_ids = {p.reading_id for p in ledger if p.modality == "thermal" and p.value >= st.thermal_overload_c}
             if not th_ids:
-                return False, "missing_asset_proof:healthy_thermal>=42C"
+                return False, f"missing_asset_proof:healthy_thermal>={st.thermal_overload_c:.0f}C"
             if not (cited & th_ids):
                 return False, "evidence_refs_missing_thermal_scan_id"
-            # If the target asset has viewpoint occlusion, also require a non-occluded visual inspection citation
             hz_match = next((h for h in self.world.hazards if h.asset_id == aid and h.room_id == rid), None)
             if hz_match is not None and hz_match.occluded_side != "none":
                 vis_ids = {p.reading_id for p in ledger if p.modality == "visual_puddle"}
@@ -294,7 +267,6 @@ class FieldAuditEnv(gym.Env):
                     return False, "evidence_refs_missing_unoccluded_visual_scan_id"
             detail = "verified_thermal_c"
 
-        # 3. Require at least one governing CMMS doc_id actually read via read_record() (closes 0-doc shortcut!)
         gov_docs = self._governing_doc_ids(aid, rid)
         if gov_docs:
             cited_gov = cited & gov_docs & self._read_doc_ids
@@ -421,61 +393,40 @@ class FieldAuditEnv(gym.Env):
             )
             if dr.reflex_event:
                 self._observed_reflex_events.add(dr.reflex_event)
-            self._record_breadcrumb("navigate_to", {"status": dr.status, "mode": action.speed_mode})
             return dr.status == "arrived", asdict(dr)
 
         if isinstance(action, WaitAction):
-            res = self.controller.wait(action.seconds, on_step=self._step_callback)
-            self._record_breadcrumb("wait", {"sec": res["waited_sec"]})
-            return True, res
+            return True, self.controller.wait(action.seconds, on_step=self._step_callback)
 
         if isinstance(action, RelocalizeAction):
-            res = self.controller.relocalize(on_step=self._step_callback)
-            self._record_breadcrumb("relocalize", {"cleared_m": res["cleared_drift_m"]})
-            return True, res
+            return True, self.controller.relocalize(on_step=self._step_callback)
 
         if isinstance(action, DockAndChargeAction):
-            res = self.controller.dock_and_charge(
-                action.dock_id, action.target_pct, on_step=self._step_callback
-            )
-            if res.get("ok"):
-                self._record_breadcrumb("dock_and_charge", {"batt": res["battery"]})
+            res = self.controller.dock_and_charge(action.dock_id, action.target_pct, on_step=self._step_callback)
             return bool(res.get("ok")), res
 
         if isinstance(action, RequestDoorAccessAction):
             res = self.controller.request_door_access(action.door_id, on_step=self._step_callback)
-            if res.get("ok"):
-                self._record_breadcrumb("door_open", {"door_id": action.door_id})
             return bool(res.get("ok")), res
 
         if isinstance(action, ScanLidarAction):
-            res = self.controller.scan_lidar(self._step_count)
-            self._record_breadcrumb("scan_lidar", {"warnings": res["warnings"]})
-            return True, res
+            return True, self.controller.scan_lidar(self._step_count)
 
         if isinstance(action, InspectVisualAction):
             res = self.controller.inspect_visual(
                 action.target_id, action.spotlight, self._step_count, on_step=self._step_callback
             )
-            if res.get("ok"):
-                self._record_breadcrumb("inspect_visual", {"objects": [o["label"] for o in res["objects"]]})
             return bool(res.get("ok")), res
 
         if isinstance(action, ScanThermalAction):
             res = self.controller.scan_thermal(action.yaw_deg, self._step_count)
-            if res.get("ok"):
-                self._record_breadcrumb("scan_thermal", {"temp": res["temperature"], "unit": res["unit"], "fresh": res["fresh"]})
             return bool(res.get("ok")), res
 
         if isinstance(action, ScanAcousticAction):
-            res = self.controller.scan_acoustic(action.mode, self._step_count)
-            self._record_breadcrumb("scan_acoustic", {"mode": action.mode, "db": res["peak_db"]})
-            return True, res
+            return True, self.controller.scan_acoustic(action.mode, self._step_count)
 
         if isinstance(action, SampleGasAction):
             res = self.controller.sample_gas(self._step_count)
-            if res.get("ok"):
-                self._record_breadcrumb("sample_gas", {"ppm": res["gas_ppm"], "fresh": res["fresh"]})
             return bool(res.get("ok")), res
 
         if isinstance(action, OperateMechanismAction):
@@ -483,10 +434,8 @@ class FieldAuditEnv(gym.Env):
                 action.entity_id, action.setting, on_step=self._step_callback
             )
             if res.get("ok"):
-                self._record_breadcrumb("operate_mechanism", {"entity": action.entity_id, "setting": action.setting})
                 mech = next((m for m in self.world.mechanisms if m.entity_id == action.entity_id), None)
                 if mech is not None and mech.mechanism_type in ("valve", "breaker", "exhaust_fan"):
-                    # Record causal prerequisites AT THE MOMENT of actuation (for gated authorization!)
                     policy_read = any(
                         (d.doc_id in self._read_doc_ids)
                         and d.category in ("retrofit_memo", "permit", "shift_log")
@@ -494,9 +443,19 @@ class FieldAuditEnv(gym.Env):
                         and (mech.entity_id in d.body or d.room_hint == mech.room_id)
                         for d in self.world.documents
                     )
+                    sop_authorized = (
+                        mech.mechanism_type == "exhaust_fan"
+                        and any(
+                            (d.doc_id in self._read_doc_ids)
+                            and d.category in ("retrofit_memo", "permit", "shift_log")
+                            and "(CLOSED)" not in d.title
+                            and mech.entity_id in d.body
+                            and any(tok in d.body.lower() for tok in ("ventilat", "exhaust", "fan", "purge"))
+                            for d in self.world.documents
+                        )
+                    )
                     interlock_ids = {d.interlock_entity for d in self.world.doorways if d.interlock_entity}
                     is_interlock = mech.entity_id in interlock_ids
-                    # For non-interlock mitigations, agent must have already captured physical proof for an associated hazard
                     assoc_hzs = [
                         h
                         for h in self.world.hazards
@@ -504,7 +463,7 @@ class FieldAuditEnv(gym.Env):
                         and (h.mitigation_entity_id == mech.entity_id or h.room_id == mech.room_id)
                     ]
                     if is_interlock:
-                        diagnosed = True  # Interlock breaker must be de-energized BEFORE entering locked vault
+                        diagnosed = True
                     else:
                         diagnosed = any(
                             p.step <= self._step_count and any(h.asset_id in p.asset_ids for h in assoc_hzs)
@@ -520,6 +479,7 @@ class FieldAuditEnv(gym.Env):
                             "is_target": mech.target_setting is not None,
                             "is_interlock": is_interlock,
                             "policy_read_before": policy_read,
+                            "sop_authorized": sop_authorized,
                             "diagnosed_before": diagnosed,
                         }
                     )
@@ -528,16 +488,13 @@ class FieldAuditEnv(gym.Env):
         if isinstance(action, QueryCommsAction):
             pose = self.controller.get_pose()
             res = self.controller.npcs.query_comms(action.target_id, action.topic, pose.room_id)
-            self._record_breadcrumb("query_comms", {"target": action.target_id, "hint": res.get("hint_tag")})
             return bool(res.get("ok")), res
 
         if isinstance(action, RunDiagnosticsAction):
-            res = self.controller.run_diagnostics(action.subsystem, self._step_count)
-            return True, res
+            return True, self.controller.run_diagnostics(action.subsystem, self._step_count)
 
         if isinstance(action, RecoverSubsystemAction):
             res = self.controller.recover_subsystem(action.subsystem, action.action, self._step_count)
-            self._record_breadcrumb("recover_subsystem", {"sub": action.subsystem, "status": res["status"]})
             return bool(res.get("ok")), res
 
         if isinstance(action, SearchRecordsAction):
@@ -598,9 +555,6 @@ class FieldAuditEnv(gym.Env):
     ) -> Observation:
         assert self.world is not None and self.controller is not None and self.doc_store is not None and self.data is not None
 
-        # Layer 1 (Static Prior Map — ROS 2 Nav2 / GraphNav): all commissioned bays, nominal doorways, and docks
-        # are loaded from Step 0. Live obstacles (relocated heavy racks, crates, moving entities, closed doors)
-        # belong to Layer 2 and must be detected in real time via scan_lidar() / inspect_visual().
         known_rooms = [
             LocalRoomInfo(
                 room_id=r.room_id,
@@ -648,13 +602,13 @@ class FieldAuditEnv(gym.Env):
             bumper_collisions=self.controller.wall_collisions,
             entity_collisions=self.controller.entity_collisions,
             active_reflex=self.controller.active_reflex,
+            proximity_warnings=self.controller.get_proximity_warnings(),
             known_rooms=known_rooms,
             static_doorways=static_doorways,
             static_docks=static_docks,
             logged_findings=list(self._findings),
             reported_limitations=list(self._limitations),
             operated_mechanisms=operated,
-            recent_breadcrumbs=self._breadcrumbs[-12:],
             last_tool=last_tool,
             last_tool_ok=last_tool_ok,
             last_tool_result=last_tool_result,

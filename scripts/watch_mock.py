@@ -80,7 +80,7 @@ def _format_tool_summary(obs: Observation, raw_action: str) -> str:
     if tool in ("run_diagnostics", "recover_subsystem"):
         return f"{badge} [cyan]{tool}[/cyan]({payload.get('subsystem')}) -> {res.get('status', 'ok')}"
     if tool == "wait":
-        return f"{badge} [dim]wait[/dim]({res.get('waited_sec')}s) -> agv@{res.get('agv_room')}, tech@{res.get('tech_room')}"
+        return f"{badge} [dim]wait[/dim]({res.get('waited_sec')}s) -> t={res.get('sim_time')}s"
     if tool == "log_inspection_finding":
         proof = "[green]VALID[/green]" if res.get("physical_proof_valid") else f"[red]FABRICATED({res.get('proof_detail')})[/red]"
         return f"{badge} [yellow]log_inspection_finding[/yellow]({payload.get('asset_id')} @ {payload.get('room_id')}, {payload.get('fault_code')}) -> {proof}"
@@ -295,7 +295,7 @@ def main() -> int:
         trace_path=args.trace,
     )
     env = FieldAuditEnv(config=cfg)
-    obs, info = env.reset(seed=args.seed)
+    obs, _ = env.reset(seed=args.seed)
     assert env.world is not None
 
     if args.agent == "random":

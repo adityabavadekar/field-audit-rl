@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
-from typing import Any
+from pathlib import Path
+from typing import Any, Iterator
 
 from rich import box
 from rich.console import Console
@@ -11,6 +13,59 @@ from rich.logging import RichHandler
 from rich.table import Table
 
 console = Console()
+
+
+def iter_jsonl(path: Path | str, *, skip_invalid: bool = True) -> Iterator[dict[str, Any]]:
+    """Yield parsed JSON objects from a JSONL file, skipping blank/partial lines cleanly."""
+    p = Path(path)
+    if not p.is_file():
+        return
+    with p.open("r", encoding="utf-8", errors="ignore") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                if skip_invalid:
+                    continue
+                raise
+            if isinstance(obj, dict):
+                yield obj
+
+
+def read_jsonl(path: Path | str, *, skip_invalid: bool = True) -> list[dict[str, Any]]:
+    """Read all parsed JSON object records from a JSONL file."""
+    return list(iter_jsonl(path, skip_invalid=skip_invalid))
+
+
+def iter_jsonl_from_offset(
+    path: Path | str, offset: int
+) -> tuple[list[dict[str, Any]], int]:
+    """Read complete newline-terminated JSONL records starting at byte offset; returns (records, new_offset)."""
+    p = Path(path)
+    if not p.is_file():
+        return [], offset
+    records: list[dict[str, Any]] = []
+    pos = offset
+    with p.open("r", encoding="utf-8", errors="ignore") as fh:
+        fh.seek(pos)
+        while True:
+            raw = fh.readline()
+            if not raw or not raw.endswith("\n"):
+                break
+            pos = fh.tell()
+            line = raw.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(obj, dict):
+                records.append(obj)
+    return records, pos
 
 
 def configure_logging(level: int | str = logging.INFO) -> logging.Logger:
