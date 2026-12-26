@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>FieldAudit-RL 3D Eval Inspector</title>
+<style>
+  :root {
+    color-scheme:dark;
+    --bg:#0c0f11; --card:#15191c; --panel:#101316; --border:#2a3034;
+    --text:#f1f4f5; --muted:#a1acb4; --cyan:#c0fa72; --green:#6be5af;
+    --red:#ff837c; --yellow:#ffcf75; --mono:ui-monospace,"Liberation Mono",monospace;
+  }
+  * {box-sizing:border-box;margin:0;padding:0}
+  body {background:var(--bg); color:var(--text); font:14px system-ui,sans-serif; padding:0 clamp(14px,2.4vw,52px) 36px; accent-color:var(--cyan)}
+  header, .brand, .tools, .cam-bar, .tile-head, .tile-head-right, .bar-row, label {display:flex; align-items:center; gap:10px}
+  header,.tools,.tile-head {justify-content:space-between}
+  header {padding:19px 0;flex-wrap:wrap;border-bottom:1px solid var(--border)}
+  .brand svg {color:var(--cyan);width:34px}
+  h1 {font-size:21px;letter-spacing:-.8px;font-weight:680}
+  h1 span {color:var(--cyan)}
+  .meta {color:var(--muted);font:11px var(--mono);border-left:1px solid #454b50;padding-left:14px;margin-left:5px}
+  .run {display:flex;align-items:center;gap:8px;min-width:0}
+  .dot {font:11px var(--mono);color:var(--green);white-space:nowrap;margin-right:6px}
+  .dot:before {content:"";display:inline-block;background:currentColor;width:6px;height:6px;border-radius:50%;margin-right:7px;vertical-align:2px}
+  .dot.done {color:var(--muted)}
+  select,button {font:600 12px system-ui;color:var(--text);padding:8px 12px;border-radius:7px;background:#1b2024;border:1px solid #343b41;cursor:pointer}
+  select {min-width:0;max-width: min(410px,45vw);text-overflow:ellipsis}
+  button:hover,select:hover,:focus-visible {color:var(--cyan);border-color:var(--cyan)}
+  button.primary,button[aria-pressed=true] {color:#101509;background:var(--cyan);border-color:var(--cyan)}
+  .summary {display:grid;grid-template-columns:1.5fr repeat(3,1fr);padding:22px 0}
+  .metric {border-left:1px solid var(--border);padding:0 2.4vw;min-width:0}
+  .metric:first-child {border:none;padding-left:0}
+  .metric small,.seed {display:block;color:var(--muted);font:11px var(--mono);text-transform:uppercase;letter-spacing:1px}
+  .metric b {display:block;font-size:27px;letter-spacing:-1px;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .metric:first-child b {font-size:21px;line-height:36px}
+  .metric i {font:normal 16px var(--mono);color:var(--muted)}
+  .metric em {display:inline-block;width:35%;margin-left:14px;height:6px;background:#30373b;border-radius:2px;vertical-align:middle;overflow:hidden}
+  .metric em span {display:block;background:var(--cyan);height:100%}
+  .tools {flex-wrap:wrap;border-top:1px solid var(--border);padding:14px 0}
+  .tools h2 {font-size:16px;letter-spacing:-.35px;margin-right:9px}
+  .group {display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+  .group button {background:transparent;border-color:transparent;color:var(--muted);padding:6px 10px}
+  .group button:hover {color:white}
+  .group button[aria-pressed=true] {background:#28351f;color:var(--cyan)}
+  .cam-bar {flex-wrap:wrap;background:var(--card);padding:12px;border:1px solid var(--border);border-radius:9px;margin-bottom:16px;gap:14px;font-size:12px}
+  label {gap:6px;cursor:pointer}
+  .cam-bar input[type=range] {width:84px;cursor:pointer}
+  .grid {display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,365px),1fr))}
+  .tile {min-width:0;overflow:hidden;border-radius:12px;border:1px solid var(--border);background:var(--card)}
+  .tile:hover {border-color:#586268}
+  .tile-head {padding:13px 14px}
+  .th-left {font-weight:600;font-size:15px;letter-spacing:-.25px}
+  .seed {font-size:10px;margin-bottom:4px}
+  .badge {font:600 10px var(--mono);letter-spacing:.5px;padding:4px 7px;border-radius:5px;background:#213340;color:#94daff}
+  .badge.pass {color:var(--green);background:#19382d}
+  .badge.fail {color:var(--red);background:#3c2426}
+  .fs-open-btn {font-size:18px;padding:1px 6px;color:var(--muted);background:transparent}
+  .viewport {position:relative;aspect-ratio:640/380;background:#080b0c;overflow:hidden;cursor:grab;user-select:none}
+  .viewport:active {cursor:grabbing}
+  .viewport img {width:100%;height:100%;object-fit:contain;display:block}
+  .vp-tag,.vp-score {position:absolute;top:9px;background:#080b0de0;padding:4px 7px;border-radius:4px;font:11px var(--mono);pointer-events:none}
+  .vp-tag {left:9px}
+  .vp-score {right:9px}
+  .body {padding:14px;display:flex;flex-direction:column;gap:11px;font-size:12px}
+  .bar-row {font:11px var(--mono)}
+  .batt-track {flex:1;height:6px;background:#30383c;mask:repeating-linear-gradient(90deg,black 0 8%,transparent 8% 10%)}
+  .stats-row {display:grid;grid-template-columns:repeat(3,1fr);gap:10px;font-size:11px;color:var(--muted)}
+  .stats-row b {display:block;font:13px var(--mono);margin-top:2px;color:var(--text)}
+  .grid .thought,.grid .result-line,.grid .action-line {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+  .grid .thought:empty,.grid .result-line:empty,.stages:empty,[hidden] {display:none!important}
+  .compact .grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px}
+  .compact .tile .body>:not(.bar-row) {display:none}
+  @media(max-width:1100px){.fs-main>* {min-width:0} #fsOverlay .fs-left{min-height:max-content} #fsOverlay .fs-right{min-height:480px}}
+  @media(max-width:720px){
+    .summary {grid-template-columns:1fr 1fr;gap:18px 0}
+    .metric:nth-child(3) {padding:0;border:0}
+    .metric b,.metric:first-child b {font-size:19px;line-height:28px}
+    .run {width:100%} select {flex:1;max-width:100%}
+    .tools h2 {display:none} .meta {font-size:10px}
+    .tools {gap:8px} .fs-header>* {flex-wrap:wrap;min-width:0;overflow-wrap:anywhere}
+  }
+  .batt-fill { height: 100%; background: var(--green); transition: width 0.2s ease; }
+  .batt-fill.mid { background: var(--yellow); }
+  .batt-fill.low { background: var(--red); }
+  .action-line {
+    font-family: ui-monospace, monospace; font-size: 11px; padding: 6px 8px;
+    background: var(--panel); border-radius: 5px; border: 1px solid var(--border);
+    white-space: pre-wrap; word-break: break-word; line-height: 1.4;
+  }
+  .ok { color: var(--green); }
+  .warn { color: var(--yellow); }
+  .err { color: var(--red); }
+  .result-line {
+    font-family: ui-monospace, monospace; font-size: 11px; color: #94a3b8;
+    white-space: pre-wrap; word-break: break-word; line-height: 1.35;
+  }
+  .thought {
+    font-size: 11.5px; color: #cbd5e1; line-height: 1.42;
+    white-space: pre-wrap; word-break: break-word;
+    background: var(--panel); padding: 6px 8px; border-radius: 5px;
+    border-left: 2px solid var(--cyan);
+  }
+  .thought:empty, .result-line:empty { display: none; }
+  .stages { display: flex; flex-wrap: wrap; gap: 5px; font-family: ui-monospace, monospace; font-size: 10.5px; }
+  .st-chip { padding: 2px 6px; border-radius: 4px; background: var(--panel); border: 1px solid var(--border); }
+  .st-chip.pos { color: var(--green); border-color: rgba(34,197,94,0.35); }
+  .st-chip.neg { color: var(--red); border-color: rgba(239,68,68,0.4); }
+  .empty { text-align: center; padding: 60px 20px; color: var(--muted); font-family: ui-monospace, monospace; grid-column: 1 / -1; }
+
+  /* Full-Screen Individual Seed Player */
+  #fsOverlay {
+    display: none; position: fixed; inset: 0; background: var(--bg);
+    z-index: 100; flex-direction: column; padding: 12px 16px; gap: 10px;
+  }
+  #fsOverlay.open { display: flex; }
+  .fs-header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 14px; background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+  }
+  .fs-main { display: grid; grid-template-columns: 1.25fr 1fr; gap: 12px; flex: 1; min-height: 0; }
+  @media (max-width: 1100px) { .fs-main { grid-template-columns: 1fr; overflow-y: auto; } }
+  .fs-left { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .fs-viewport {
+    position: relative; flex: 1; min-height: 300px; background: #06090f;
+    border: 1px solid var(--border); border-radius: 10px; overflow: hidden; cursor: grab; user-select: none;
+  }
+  .fs-viewport:active { cursor: grabbing; }
+  .fs-viewport img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .fs-controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    padding: 10px 12px; background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    font-family: ui-monospace, monospace; font-size: 12px;
+  }
+  .fs-controls input[type=range] { flex: 1; min-width: 160px; accent-color: var(--cyan); cursor: pointer; }
+  .fs-right {
+    display: flex; flex-direction: column; gap: 10px; min-height: 0;
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+  }
+  .fs-telemetry { display: flex; flex-direction: column; gap: 7px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+  .step-feed {
+    flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 4px;
+    user-select: text;
+  }
+  .step-card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px;
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .step-card.active { border-color: var(--cyan); background: #132033; }
+  .step-card.has-err { border-left: 3px solid var(--yellow); }
+  .step-card-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted);
+  }
+  .copy-btn { padding: 2px 7px; font-size: 10.5px; }
+  details.raw-box { margin-top: 2px; }
+  details.raw-box > summary {
+    cursor: pointer; font-family: ui-monospace, monospace; font-size: 11px; color: var(--cyan);
+    user-select: none; padding: 2px 0;
+  }
+  pre.raw-pre {
+    margin-top: 5px; padding: 8px; background: #080d16; border: 1px solid var(--border);
+    border-radius: 6px; font-family: ui-monospace, monospace; font-size: 10.5px;
+    color: #cbd5e1; white-space: pre-wrap; word-break: break-word; max-height: 280px; overflow-y: auto;
+    user-select: text;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" aria-hidden="true">
+      <path d="M18 2 33 10 18 18 3 10Z" fill="currentColor"/><path d="m3 17 15 8 15-8M3 24l15 8 15-8"/>
+    </svg>
+    <h1>FieldAudit<span> RL</span></h1><span class="meta">Eval inspector</span>
+  </div>
+  <div class="run">
+    <span id="liveDot" class="dot">Connecting</span>
+    <select id="logSelect" onchange="onSelectLog()" aria-label="Evaluation log"></select>
+    <button onclick="refreshLogList()" title="Refresh logs" aria-label="Refresh logs">↻</button>
+  </div>
+</header>
+<section id="summaryPills" class="summary" aria-label="Run summary"></section>
+<div class="tools">
+  <div class="group" id="tiers">
+    <h2>Episodes</h2>
+    <button data-tier="" aria-pressed="true">All</button>
+    <button data-tier="2" aria-pressed="false">Tier 2</button>
+    <button data-tier="3" aria-pressed="false">Tier 3</button>
+  </div>
+  <div class="group">
+    <button id="compact" aria-pressed="false">▦ &nbsp;Compact</button>
+    <button id="camera" aria-expanded="false" aria-controls="camBar">Camera settings ▾</button>
+  </div>
+</div>
+<div class="cam-bar" id="camBar" hidden>
+  <button onclick="setCamMode('overview')" id="btnModeOverview" class="primary">Overview</button>
+  <button onclick="setCamMode('follow')" id="btnModeFollow">Follow Orbit</button>
+  <button onclick="setCamMode('chase')" id="btnModeChase">3rd-Person Chase</button>
+  <button onclick="setCamMode('fpv')" id="btnModeFpv">1st-Person FPV</button>
+  <label>Azim <input id="slAz" type="range" min="0" max="360" value="90" oninput="onSliderCam()" /></label>
+  <label>Elev <input id="slEl" type="range" min="-88" max="-8" value="-58" oninput="onSliderCam()" /></label>
+  <label>Zoom <input id="slDist" type="range" min="2.2" max="26" step="0.4" value="18" oninput="onSliderCam()" /></label>
+  <button onclick="setPreset(90,-86,19)">Top-Down</button>
+  <button onclick="setPreset(90,-58,18)">Default</button>
+  <button onclick="setPreset(45,-38,17)">Isometric</button>
+  <button onclick="setPreset(135,-30,15)">Low 3D</button>
+  <label style="cursor:pointer;"><input id="showLabels" type="checkbox" onchange="onToggleLabels()" /> 3D Labels</label>
+  <label style="margin-left:auto;cursor:pointer;"><input id="syncAll" type="checkbox" checked /> Sync all tiles</label>
+</div>
+
+<div class="empty" id="noMatches" hidden>No episodes in this tier yet.</div>
+<div id="grid" class="grid"><div class="empty">Loading evaluation tiles...</div></div>
+
+<!-- Full-Screen Individual Seed Player -->
+<div id="fsOverlay">
+  <div class="fs-header">
+    <div>
+      <div id="fsTitle" style="font-family:ui-monospace,monospace;font-weight:700;font-size:14px;"></div>
+      <div id="fsSubtitle" class="meta"></div>
+    </div>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+      <button onclick="setCamMode('overview', activeFsKey)" id="fsModeOverview">Overview</button>
+      <button onclick="setCamMode('follow', activeFsKey)" id="fsModeFollow">Follow</button>
+      <button onclick="setCamMode('chase', activeFsKey)" id="fsModeChase">3rd-Person</button>
+      <button onclick="setCamMode('fpv', activeFsKey)" id="fsModeFpv">FPV</button>
+      <button onclick="copyAllSteps()">Copy Full Trace</button>
+      <button class="primary" onclick="closeFullscreen()">Back to Grid (Esc)</button>
+    </div>
+  </div>
+  <div class="fs-main">
+    <div class="fs-left">
+      <div id="fsViewport" class="fs-viewport">
+        <img id="fsImg" draggable="false" alt="Full-screen 3D MuJoCo view" />
+        <div id="fsVpTag" class="vp-tag"></div>
+        <div id="fsVpScore" class="vp-score"></div>
+      </div>
+      <div class="fs-controls">
+        <button onclick="sendControl('restart')" title="Restart from step 0">⏮ Restart</button>
+        <button onclick="sendControl('step_back')" title="Previous step">◀ Step</button>
+        <button id="fsPlayBtn" class="primary" onclick="togglePlay()">⏸ Pause</button>
+        <button onclick="sendControl('step_fwd')" title="Next step">Step ▶</button>
+        <input id="fsScrubber" type="range" min="0" max="55" value="0" onchange="onScrub(this.value)" />
+        <span id="fsStepLabel" style="min-width:90px;text-align:right;">0 / 0</span>
+        <select id="fsSpeed" onchange="onSpeedChange()">
+          <option value="0.5">0.5x</option>
+          <option value="1.0" selected>1.0x</option>
+          <option value="2.0">2.0x</option>
+          <option value="4.0">4.0x</option>
+        </select>
+      </div>
+    </div>
+    <div class="fs-right">
+      <div class="fs-telemetry">
+        <div class="bar-row">
+          <span id="fsBattTxt" style="min-width:74px;"></span>
+          <div class="batt-track"><div id="fsBattFill" class="batt-fill"></div></div>
+          <span id="fsStatusBadge" class="badge"></span>
+        </div>
+        <div id="fsStatsRow" class="stats-row"></div>
+        <div id="fsStages" class="stages"></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;font-family:ui-monospace,monospace;font-size:11px;color:var(--muted);">
+        <span>Step-by-Step Thought Process, Tool Calls &amp; Errors (click step to jump, highlight any text to copy)</span>
+        <label style="cursor:pointer;"><input id="fsAutoScroll" type="checkbox" checked /> Auto-scroll</label>
+      </div>
+      <div id="fsStepFeed" class="step-feed"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const frameVersions = {};
+let latestTiles = {};
+let currentLogName = '';
+let activeFsKey = null;
+let fsTileDetail = null;
+let fsRenderedStepCount = 0;
+let fsLastActiveStep = -1;
+const camState = { azimuth: 90, elevation: -58, distance: 18 };
+let camTimer = null;
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function setTextIfChanged(el, txt) {
+  if (el && el.textContent !== txt) el.textContent = txt;
+}
+function setHtmlIfChanged(el, html, sig) {
+  const key = sig !== undefined ? String(sig) : html;
+  if (el && el.dataset.sig !== key) {
+    el.dataset.sig = key;
+    el.innerHTML = html;
+  }
+}
+function hasSelectionInside(el) {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.toString()) return false;
+  return el && (el.contains(sel.anchorNode) || el.contains(sel.focusNode));
+}
+function copyText(txt, btn) {
+  navigator.clipboard.writeText(txt).then(() => {
+    if (btn) { const old = btn.textContent; btn.textContent = 'Copied!'; setTimeout(() => btn.textContent = old, 900); }
+  }).catch(() => {});
+}
+
+async function refreshLogList() {
+  const res = await fetch('/api/logs', {cache: 'no-store'});
+  const logs = await res.json();
+  const sel = document.getElementById('logSelect');
+  const html = logs.map(l =>
+    `<option value="${esc(l.name)}" ${l.name === currentLogName ? 'selected' : ''}>${esc(l.label)}</option>`
+  ).join('');
+  setHtmlIfChanged(sel, html, logs.map(l => l.name + l.label).join('|') + '|' + currentLogName);
+}
+
+async function onSelectLog() {
+  const name = document.getElementById('logSelect').value;
+  if (!name) return;
+  closeFullscreen();
+  document.getElementById('grid').innerHTML = '<div class="empty">Loading selected run...</div>';
+  for (const k of Object.keys(frameVersions)) delete frameVersions[k];
+  await fetch('/api/select_log', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({log_name: name}),
+  });
+  currentLogName = name;
+}
+
+let camInFlight = false;
+let camPending = null;
+let wheelHdTimer = null;
+
+function applyFrameIds(fids) {
+  if (!fids) return;
+  for (const [k, fid] of Object.entries(fids)) {
+    if (frameVersions[k] !== fid) {
+      frameVersions[k] = fid;
+      const el = document.getElementById('tile_' + k);
+      if (el) {
+        const img = el.querySelector('.vp-img');
+        if (img) img.src = `/frame/${encodeURIComponent(k)}.jpg?v=${fid}`;
+      }
+      if (activeFsKey === k) {
+        const fsImg = document.getElementById('fsImg');
+        if (fsImg) {
+          fsImg.dataset.v = `${k}_${fid}`;
+          fsImg.src = `/frame/${encodeURIComponent(k)}.jpg?v=${fid}`;
+        }
+      }
+    }
+  }
+}
+
+async function flushCameraQueue() {
+  if (camInFlight || !camPending) return;
+  camInFlight = true;
+  const req = camPending;
+  camPending = null;
+  try {
+    const res = await fetch('/api/camera', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(req),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      applyFrameIds(data.frame_ids);
+    }
+  } catch (_) {}
+  camInFlight = false;
+  if (camPending) flushCameraQueue();
+}
+
+function sendCamera(targetKey, az, el, dist, fast = false) {
+  const key = (!activeFsKey && document.getElementById('syncAll').checked) ? 'all' : targetKey;
+  camState.azimuth = ((az % 360) + 360) % 360;
+  camState.elevation = Math.max(-88, Math.min(-8, el));
+  camState.distance = Math.max(2.2, Math.min(26, dist));
+  if (latestTiles[targetKey]) {
+    latestTiles[targetKey].cam_az = camState.azimuth;
+    latestTiles[targetKey].cam_el = camState.elevation;
+    latestTiles[targetKey].cam_dist = camState.distance;
+  }
+  document.getElementById('slAz').value = Math.round(camState.azimuth);
+  document.getElementById('slEl').value = Math.round(camState.elevation);
+  document.getElementById('slDist').value = camState.distance.toFixed(1);
+  camPending = {key, azimuth: camState.azimuth, elevation: camState.elevation, distance: camState.distance, fast};
+  flushCameraQueue();
+}
+async function setCamMode(mode, explicitKey = null) {
+  const key = explicitKey || (document.getElementById('syncAll').checked ? 'all' : (activeFsKey || 'all'));
+  for (const [m, id] of [['overview','btnModeOverview'],['follow','btnModeFollow'],['chase','btnModeChase'],['fpv','btnModeFpv']]) {
+    const b = document.getElementById(id);
+    if (b) b.className = (m === mode && !explicitKey) ? 'primary' : '';
+  }
+  for (const [m, id] of [['overview','fsModeOverview'],['follow','fsModeFollow'],['chase','fsModeChase'],['fpv','fsModeFpv']]) {
+    const b = document.getElementById(id);
+    if (b) b.className = (m === mode && explicitKey) ? 'primary' : '';
+  }
+  try {
+    const res = await fetch('/api/camera', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({key, mode}),
+    });
+    if (res.ok) applyFrameIds((await res.json()).frame_ids);
+  } catch (_) {}
+}
+function onSliderCam() {
+  sendCamera('all', Number(document.getElementById('slAz').value), Number(document.getElementById('slEl').value), Number(document.getElementById('slDist').value), true);
+  if (wheelHdTimer) clearTimeout(wheelHdTimer);
+  wheelHdTimer = setTimeout(() => sendCamera('all', camState.azimuth, camState.elevation, camState.distance, false), 140);
+}
+function setPreset(az, el, dist) { sendCamera('all', az, el, dist, false); }
+async function onToggleLabels() {
+  try {
+    const res = await fetch('/api/camera', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({key: 'all', show_labels: document.getElementById('showLabels').checked}),
+    });
+    if (res.ok) applyFrameIds((await res.json()).frame_ids);
+  } catch (_) {}
+}
+
+function attachDragOrbit(vpEl, getKey) {
+  let dragging = false, sx = 0, sy = 0, baseAz = 90, baseEl = -58, lastAz = 90, lastEl = -58, lastDist = 18;
+  vpEl.addEventListener('pointerdown', e => {
+    dragging = true; sx = e.clientX; sy = e.clientY;
+    const t = latestTiles[getKey()];
+    baseAz = lastAz = t ? t.cam_az : camState.azimuth;
+    baseEl = lastEl = t ? t.cam_el : camState.elevation;
+    lastDist = t ? t.cam_dist : camState.distance;
+    vpEl.setPointerCapture(e.pointerId);
+  });
+  vpEl.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    lastAz = baseAz - (e.clientX - sx) * 0.55;
+    lastEl = baseEl - (e.clientY - sy) * 0.4;
+    sendCamera(getKey(), lastAz, lastEl, lastDist, true);
+  });
+  vpEl.addEventListener('pointerup', e => {
+    if (!dragging) return;
+    dragging = false;
+    try { vpEl.releasePointerCapture(e.pointerId); } catch (_) {}
+    // Snap immediately to razor-sharp Q95 4:4:4 HD frame on release
+    sendCamera(getKey(), lastAz, lastEl, lastDist, false);
+  });
+  vpEl.addEventListener('wheel', e => {
+    e.preventDefault();
+    const t = latestTiles[getKey()];
+    const az = t ? t.cam_az : camState.azimuth;
+    const el = t ? t.cam_el : camState.elevation;
+    const dist = (t ? t.cam_dist : camState.distance) + (e.deltaY > 0 ? 0.8 : -0.8);
+    sendCamera(getKey(), az, el, dist, true);
+    if (wheelHdTimer) clearTimeout(wheelHdTimer);
+    wheelHdTimer = setTimeout(() => sendCamera(getKey(), camState.azimuth, camState.elevation, camState.distance, false), 140);
+  }, {passive: false});
+}
+attachDragOrbit(document.getElementById('fsViewport'), () => activeFsKey || 'all');
+
+function fmtStageChips(ss) {
+  if (!ss) return '';
+  const items = [
+    ['diag', ss.verified_diagnosis], ['policy', ss.applicable_policy],
+    ['auth', ss.authorized_intervention], ['out', ss.verified_physical_outcome],
+    ['rep', ss.accurate_final_report], ['unauth', ss.unauthorized_intervention],
+    ['fab', ss.fabricated_evidence], ['safe', ss.collateral_and_safety],
+  ];
+  return items.map(([k, v]) => {
+    const num = Number(v || 0);
+    const cls = num > 0 ? 'pos' : (num < 0 ? 'neg' : '');
+    return `<span class="st-chip ${cls}">${k} ${num >= 0 ? '+' : ''}${num.toFixed(2)}</span>`;
+  }).join('');
+}
+
+function openFullscreen(key) {
+  activeFsKey = key;
+  fsTileDetail = null;
+  fsRenderedStepCount = 0;
+  fsLastActiveStep = -1;
+  document.getElementById('fsStepFeed').innerHTML = '';
+  document.getElementById('fsOverlay').classList.add('open');
+  pollFullscreenDetail();
+}
+function closeFullscreen() {
+  activeFsKey = null;
+  fsTileDetail = null;
+  document.getElementById('fsOverlay').classList.remove('open');
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && activeFsKey) closeFullscreen();
+  if (activeFsKey && e.target.tagName !== 'INPUT' && e.target.tagName !== 'SELECT') {
+    if (e.key === ' ') { e.preventDefault(); togglePlay(); }
+    if (e.key === 'ArrowRight') sendControl('step_fwd');
+    if (e.key === 'ArrowLeft') sendControl('step_back');
+  }
+});
+
+async function sendControl(action, extra = {}) {
+  if (!activeFsKey) return;
+  const res = await fetch('/api/control', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({key: activeFsKey, action, ...extra}),
+  });
+  if (res.ok) applyFrameIds((await res.json()).frame_ids);
+  pollFullscreenDetail();
+}
+function togglePlay() {
+  const t = latestTiles[activeFsKey];
+  sendControl(t && t.paused ? 'play' : 'pause');
+}
+function onScrub(val) { sendControl('seek', {step: Number(val)}); }
+function onSpeedChange() { sendControl('speed', {speed: Number(document.getElementById('fsSpeed').value)}); }
+function copyAllSteps() {
+  if (!fsTileDetail || !fsTileDetail.steps) return;
+  const txt = fsTileDetail.steps.map(s =>
+    `Step ${s.step} [${s.tool_ok ? 'OK' : 'WARN'}] @ ${s.room} (Batt ${s.battery}%)\n` +
+    `  Thought: ${s.thought || ''}\n  Action:  ${s.action_str}\n  Result:  ${s.result_str}`
+  ).join('\n\n');
+  copyText(txt);
+}
+
+function renderFullscreen(t, detail) {
+  setTextIfChanged(document.getElementById('fsTitle'), `Tier ${t.tier}  |  Seed ${String(t.seed).padStart(2,'0')}  |  ${t.task_family}`);
+  setTextIfChanged(document.getElementById('fsSubtitle'), `model=${detail.model}  |  log=${currentLogName}`);
+  const img = document.getElementById('fsImg');
+  if (img.dataset.v !== `${t.key}_${t.frame_id}`) {
+    img.dataset.v = `${t.key}_${t.frame_id}`;
+    img.src = `/frame/${encodeURIComponent(t.key)}.jpg?v=${t.frame_id}`;
+  }
+  setTextIfChanged(document.getElementById('fsVpTag'), `Bay ${t.room} | (${t.x.toFixed(2)}, ${t.y.toFixed(2)}) | cam(${t.cam_az}°, ${t.cam_el}°, ${t.cam_dist}m)`);
+  const sc = document.getElementById('fsVpScore');
+  const scTxt = t.reward !== null ? `reward ${t.reward >= 0 ? '+' : ''}${t.reward.toFixed(2)}` : `findings ${t.findings_logged}`;
+  setTextIfChanged(sc, scTxt);
+  sc.style.color = t.reward !== null ? (t.reward > 0 ? 'var(--green)' : 'var(--red)') : 'var(--cyan)';
+
+  const scrub = document.getElementById('fsScrubber');
+  const totalAvail = Math.max(t.total_logged_steps || 0, t.step);
+  scrub.max = String(totalAvail);
+  if (document.activeElement !== scrub) scrub.value = String(t.step);
+  setTextIfChanged(document.getElementById('fsStepLabel'), `Step ${t.step} / ${totalAvail}`);
+  setTextIfChanged(document.getElementById('fsPlayBtn'), t.paused ? '▶ Play' : '⏸ Pause');
+
+  setTextIfChanged(document.getElementById('fsBattTxt'), `Batt ${Math.round(t.battery)}%`);
+  const fill = document.getElementById('fsBattFill');
+  fill.style.width = `${Math.max(0, Math.min(100, t.battery))}%`;
+  fill.className = 'batt-fill' + (t.battery < 25 ? ' low' : (t.battery < 55 ? ' mid' : ''));
+
+  const badge = document.getElementById('fsStatusBadge');
+  setTextIfChanged(badge, statusLabel(t));
+  badge.className = 'badge ' + (t.status === 'EXACT_PASS' ? 'pass' : (t.status === 'FAIL' ? 'fail' : 'live'));
+
+  const statsHtml =
+    `<span>faults <b>${esc(t.tp_str)}</b></span>` +
+    `<span>mitigated <b>${esc(t.mitigated_str)}</b></span>` +
+    `<span>logged <b>${t.findings_logged}</b></span>` +
+    `<span>collisions <b>${t.wall_hits}w / ${t.ent_hits}e</b></span>` +
+    `<span>latency <b>${(t.latency_ms/1000).toFixed(1)}s</b></span>` +
+    `<span>tokens <b>${(t.prompt_tokens || 0).toLocaleString()}</b></span>`;
+  setHtmlIfChanged(document.getElementById('fsStatsRow'), statsHtml);
+  setHtmlIfChanged(document.getElementById('fsStages'), fmtStageChips(t.stage_scores));
+
+  // Append-only step cards so existing text is NEVER destroyed while highlighting/copying!
+  const feed = document.getElementById('fsStepFeed');
+  // Render System Prompt + Step-0 Spawn Context once at the top of the feed (never overwritten!)
+  if (detail.system_prompt && !document.getElementById('fsSpawnCard')) {
+    const sp = document.createElement('div');
+    sp.id = 'fsSpawnCard';
+    sp.className = 'step-card';
+    sp.style.borderLeft = '3px solid var(--purple)';
+    sp.innerHTML = `
+      <div class="step-card-head">
+        <span><b style="color:var(--text);">Spawn Context</b> | System Prompt &amp; Step-0 Static Site Map</span>
+        <span style="display:flex;gap:5px;">
+          <button class="copy-btn" data-copy-sys="1">Copy System Prompt</button>
+          <button class="copy-btn" data-copy-obs="1">Copy Step-0 Obs</button>
+        </span>
+      </div>
+      <details class="raw-box">
+        <summary>Show System Prompt (${detail.system_prompt.length.toLocaleString()} chars)</summary>
+        <pre class="raw-pre">${esc(detail.system_prompt)}</pre>
+      </details>
+      <details class="raw-box">
+        <summary>Show Step-0 Initial Spawn Observation (static_site_map &amp; budgets)</summary>
+        <pre class="raw-pre">${esc(detail.spawn_obs_json || '')}</pre>
+      </details>
+    `;
+    sp.querySelector('[data-copy-sys="1"]').onclick = e => copyText(detail.system_prompt, e.target);
+    sp.querySelector('[data-copy-obs="1"]').onclick = e => copyText(detail.spawn_obs_json || '', e.target);
+    feed.prepend(sp);
+  }
+  const steps = detail.steps || [];
+  if (steps.length < fsRenderedStepCount) {
+    for (const oldCard of Array.from(feed.querySelectorAll('[id^="fscard_"]'))) oldCard.remove();
+    fsRenderedStepCount = 0;
+  }
+  for (let i = fsRenderedStepCount; i < steps.length; i++) {
+    const s = steps[i];
+    const card = document.createElement('div');
+    card.id = 'fscard_' + s.step;
+    card.className = 'step-card' + (s.tool_ok ? '' : ' has-err');
+    const copyPayload = `Step ${s.step} @ ${s.room} (Batt ${s.battery}%)\nThought: ${s.thought || ''}\nAction: ${s.action_str}\nResult: ${s.result_str}\nRaw Result:\n${s.result_json || ''}`;
+    card.innerHTML = `
+      <div class="step-card-head">
+        <span><b style="color:var(--text);">Step ${String(s.step).padStart(2,'0')}</b> | Bay ${esc(s.room)} | Batt ${Math.round(s.battery)}% | ${(Number(s.latency_ms||0)/1000).toFixed(1)}s | ${Number(s.prompt_tokens||0).toLocaleString()} tok</span>
+        <span style="display:flex;gap:5px;">
+          <button class="copy-btn" onclick="sendControl('seek',{step:${s.step}})">Jump Here</button>
+          <button class="copy-btn" data-copy="1">Copy</button>
+        </span>
+      </div>
+      ${s.thought ? `<div class="thought">${esc(s.thought)}</div>` : ''}
+      <div class="action-line"><span class="${s.tool_ok ? 'ok' : 'warn'}">[${s.tool_ok ? 'OK' : 'WARN'}]</span> ${esc(s.action_str)}</div>
+      <div class="result-line ${s.error ? 'err' : ''}">${esc(s.result_str)}</div>
+      ${s.result_json ? `<details class="raw-box"><summary>Full Tool Result JSON</summary><pre class="raw-pre">${esc(s.result_json)}</pre></details>` : ''}
+    `;
+    card.querySelector('[data-copy="1"]').onclick = e => { e.stopPropagation(); copyText(copyPayload, e.target); };
+    feed.appendChild(card);
+    fsRenderedStepCount = i + 1;
+  }
+  if (fsLastActiveStep !== t.step) {
+    const prev = document.getElementById('fscard_' + fsLastActiveStep);
+    if (prev) prev.classList.remove('active');
+    const cur = document.getElementById('fscard_' + t.step);
+    if (cur) {
+      cur.classList.add('active');
+      if (document.getElementById('fsAutoScroll').checked && !hasSelectionInside(feed)) {
+        cur.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+      }
+    }
+    fsLastActiveStep = t.step;
+  }
+}
+
+async function pollFullscreenDetail() {
+  if (!activeFsKey) return;
+  try {
+    const res = await fetch(`/api/tile/${encodeURIComponent(activeFsKey)}`, {cache: 'no-store'});
+    if (!res.ok) return;
+    fsTileDetail = await res.json();
+    const t = latestTiles[activeFsKey];
+    if (t) renderFullscreen(t, fsTileDetail);
+  } catch (_) {}
+}
+
+function ensureTileCard(grid, t) {
+  let el = document.getElementById('tile_' + t.key);
+  if (!el) {
+    if (grid.querySelector('.empty')) grid.innerHTML = '';
+    el = document.createElement('div');
+    el.id = 'tile_' + t.key;
+    el.className = 'tile';
+    el.innerHTML = `
+      <div class="tile-head">
+        <span class="th-left"></span>
+        <span class="tile-head-right">
+          <span class="badge"></span>
+          <button class="fs-open-btn" title="Inspect full screen" aria-label="Inspect full screen">⛶</button>
+        </span>
+      </div>
+      <div class="viewport">
+        <img class="vp-img" draggable="false" alt="MuJoCo view" />
+        <div class="vp-tag"></div>
+        <div class="vp-score"></div>
+      </div>
+      <div class="body">
+        <div class="bar-row">
+          <span class="batt-txt" style="min-width:68px;"></span>
+          <div class="batt-track"><div class="batt-fill"></div></div>
+          <span class="step-txt"></span>
+        </div>
+        <div class="stats-row"></div>
+        <div class="action-line"></div>
+        <div class="result-line"></div>
+        <div class="thought"></div>
+        <div class="stages"></div>
+      </div>
+    `;
+    const vp = el.querySelector('.viewport');
+    attachDragOrbit(vp, () => t.key);
+    vp.addEventListener('dblclick', () => openFullscreen(t.key));
+    el.querySelector('.fs-open-btn').addEventListener('click', () => openFullscreen(t.key));
+    grid.appendChild(el);
+  }
+  return el;
+}
+
+let tierFilter = '';
+function filterTiles() {
+  const tiles = document.querySelectorAll('.tile');
+  let count = 0;
+  for (const tile of tiles) {
+    tile.hidden = !!tierFilter && tile.dataset.tier !== tierFilter;
+    if (!tile.hidden) count++;
+  }
+  document.getElementById('noMatches').hidden = !tiles.length || count > 0;
+}
+const tiers = document.querySelectorAll('#tiers button');
+for (const btn of tiers) btn.onclick = () => {
+  tierFilter = btn.dataset.tier;
+  for (const other of tiers) other.setAttribute('aria-pressed', other === btn);
+  filterTiles();
+};
+document.getElementById('compact').onclick = function() {
+  this.setAttribute('aria-pressed', document.body.classList.toggle('compact'));
+};
+document.getElementById('camera').onclick = function() {
+  const bar = document.getElementById('camBar');
+  bar.hidden = !bar.hidden;
+  this.setAttribute('aria-expanded', !bar.hidden);
+  this.textContent = bar.hidden ? 'Camera settings ▾' : 'Camera settings ▴';
+};
+let replay = false;
+function statusLabel(t) {
+  if (t.status === 'LIVE' && t.paused) return 'Paused';
+  if (t.status === 'LIVE' && replay) return 'Replay';
+  return t.status.replaceAll('_',' ');
+}
+
+async function poll() {
+  try {
+    const res = await fetch('/api/state', {cache: 'no-store'});
+    const data = await res.json();
+    if (currentLogName !== data.log_name) {
+      currentLogName = data.log_name;
+      refreshLogList();
+      document.getElementById('grid').innerHTML = '';
+    }
+    replay = data.eval_done;
+    const indicator = document.getElementById('liveDot');
+    indicator.className = replay ? 'dot done' : 'dot';
+    setTextIfChanged(indicator, replay ? 'Replay' : 'Live');
+    document.getElementById('logSelect').title = data.log_name;
+    const total = data.total_episodes || data.tiles.length;
+    const done = data.completed_count;
+    const avg = done ? (data.mean_reward >= 0 ? '+' : '') + data.mean_reward.toFixed(3) : '—';
+    const model = data.model || 'Unknown';
+    setHtmlIfChanged(document.getElementById('summaryPills'), `
+      <div class="metric"><small>Model</small><b title="${esc(model)}">${esc(model.split('/').pop())}</b></div>
+      <div class="metric"><small>Scored</small><b>${done}<i> / ${total}</i><em><span style="width:${100*done/(total||1)}%"></span></em></b></div>
+      <div class="metric"><small>Exact passes</small><b>${data.exact_pass_count}<i> / ${done}</i></b></div>
+      <div class="metric"><small>Mean reward</small><b style="color:var(--${data.mean_reward < 0 ? 'red' : 'cyan'})">${avg}</b></div>`);
+    const grid = document.getElementById('grid');
+    if (!data.tiles.length && !grid.querySelector('.empty')) {
+      grid.innerHTML = '<div class="empty">Waiting for steps in selected log...</div>';
+    }
+
+    latestTiles = {};
+    for (const t of data.tiles) {
+      latestTiles[t.key] = t;
+      const el = ensureTileCard(grid, t);
+      const cls = 'tile ' + (t.status === 'EXACT_PASS' ? 'pass' : (t.status === 'FAIL' ? 'fail' : ''));
+      if (el.className !== cls) el.className = cls;
+
+      el.dataset.tier = t.tier;
+      const task = t.task_family.replaceAll('_',' ');
+      setHtmlIfChanged(el.querySelector('.th-left'), `<span class="seed">Tier ${t.tier} · Seed ${String(t.seed).padStart(2,'0')}</span>${esc(task[0].toUpperCase()+task.slice(1))}`);
+      const badge = el.querySelector('.badge');
+      setTextIfChanged(badge, statusLabel(t));
+      badge.className = 'badge ' + (t.status === 'EXACT_PASS' ? 'pass' : (t.status === 'FAIL' ? 'fail' : 'live'));
+
+      if (frameVersions[t.key] !== t.frame_id) {
+        frameVersions[t.key] = t.frame_id;
+        el.querySelector('.vp-img').src = `/frame/${encodeURIComponent(t.key)}.jpg?v=${t.frame_id}`;
+      }
+      setTextIfChanged(el.querySelector('.vp-tag'), `Bay ${t.room} | (${t.x.toFixed(1)}, ${t.y.toFixed(1)})`);
+      const scEl = el.querySelector('.vp-score');
+      if (t.reward !== null) {
+        setTextIfChanged(scEl, `Reward ${t.reward >= 0 ? '+' : ''}${t.reward.toFixed(2)}`);
+        scEl.style.color = t.reward > 0 ? 'var(--green)' : 'var(--red)';
+      } else {
+        setTextIfChanged(scEl, `findings ${t.findings_logged}`);
+        scEl.style.color = 'var(--cyan)';
+      }
+
+      // Skip DOM updates on a tile's text body ONLY while the user is actively selecting text inside it
+      const bodyEl = el.querySelector('.body');
+      if (!hasSelectionInside(bodyEl)) {
+        setTextIfChanged(el.querySelector('.batt-txt'), `Batt ${Math.round(t.battery)}%`);
+        const fill = el.querySelector('.batt-fill');
+        fill.style.width = `${Math.max(0, Math.min(100, t.battery))}%`;
+        fill.className = 'batt-fill' + (t.battery < 25 ? ' low' : (t.battery < 55 ? ' mid' : ''));
+        setTextIfChanged(el.querySelector('.step-txt'), `step ${t.step}/${t.max_steps}`);
+
+        const statsHtml =
+          `<span>faults <b>${esc(t.tp_str)}</b></span>` +
+          `<span>mitigated <b>${esc(t.mitigated_str)}</b></span>` +
+          `<span>logged <b>${t.findings_logged}</b></span>` +
+          `<span>collisions <b>${t.wall_hits}w / ${t.ent_hits}e</b></span>` +
+          `<span>latency <b>${(t.latency_ms/1000).toFixed(1)}s</b></span>` +
+          `<span>tokens <b>${(t.prompt_tokens || 0).toLocaleString()}</b></span>`;
+        setHtmlIfChanged(el.querySelector('.stats-row'), statsHtml);
+
+        const actHtml = `<span class="${t.tool_ok ? 'ok' : 'warn'}">[${t.tool_ok ? 'OK' : 'WARN'}]</span> ${esc(t.last_action_str)}`;
+        setHtmlIfChanged(el.querySelector('.action-line'), actHtml);
+        setTextIfChanged(el.querySelector('.result-line'), t.last_result_str ? `result: ${t.last_result_str}` : '');
+        setTextIfChanged(el.querySelector('.thought'), t.thought || '');
+        setHtmlIfChanged(el.querySelector('.stages'), fmtStageChips(t.stage_scores));
+      }
+    }
+
+    filterTiles();
+    if (activeFsKey && latestTiles[activeFsKey]) {
+      const t = latestTiles[activeFsKey];
+      if (!fsTileDetail || fsTileDetail.total_logged_steps !== t.total_logged_steps || fsTileDetail.key !== activeFsKey) {
+        await pollFullscreenDetail();
+      } else {
+        renderFullscreen(t, fsTileDetail);
+      }
+    }
+  } catch (error) {
+    setTextIfChanged(document.getElementById("liveDot"), "Reconnecting");
+    console.warn(error);
+  }
+  setTimeout(poll, 300);
+}
+refreshLogList();
+poll();
+</script>
+</body>
+</html>

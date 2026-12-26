@@ -1,0 +1,9 @@
+REFS/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.mp4
+*.jsonl
+.env
+logs/
