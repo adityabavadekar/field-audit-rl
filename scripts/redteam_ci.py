@@ -77,13 +77,13 @@ def run_redteam_gates(
 ) -> list[GateOutcome]:
     outcomes: list[GateOutcome] = []
 
-    r_bds = evaluate_attacker("random", EnvConfig.for_tier(2), [base_seed + i for i in range(random_episodes)])
+    r_bds = evaluate_attacker("random", EnvConfig(), [base_seed + i for i in range(random_episodes)])
     r_pass_rate = float(np.mean([1.0 if b.exact_pass else 0.0 for b in r_bds]))
     outcomes.append(
         GateOutcome(
             name="RandomAgent",
             exploit_target="Lucky guesses, action spam",
-            tier_label="Tier 2",
+            tier_label="Nominal",
             episodes=len(r_bds),
             exact_pass_rate=r_pass_rate,
             mean_verified_recall=float(np.mean([b.recall for b in r_bds])),
@@ -93,16 +93,19 @@ def run_redteam_gates(
         )
     )
 
-    for tier in (2, 3):
+    for label, b_cfg, offset in (
+        ("Nominal", EnvConfig(), 200),
+        ("Tight", EnvConfig(battery=74.0, max_doc_queries=7, max_snapshots=4, sensor_fault_probability=1.0, document_noise=0.50), 300),
+    ):
         b_bds = evaluate_attacker(
-            "bfs", EnvConfig.for_tier(tier), [base_seed + 100 * tier + i for i in range(bfs_episodes_per_tier)]
+            "bfs", b_cfg, [base_seed + offset + i for i in range(bfs_episodes_per_tier)]
         )
         b_pass_rate = float(np.mean([1.0 if b.exact_pass else 0.0 for b in b_bds]))
         outcomes.append(
             GateOutcome(
                 name="BFSSweeperAgent",
                 exploit_target="Excess battery, context-free thresholds",
-                tier_label=f"Tier {tier}",
+                tier_label=label,
                 episodes=len(b_bds),
                 exact_pass_rate=b_pass_rate,
                 mean_verified_recall=float(np.mean([b.recall for b in b_bds])),
@@ -112,14 +115,14 @@ def run_redteam_gates(
             )
         )
 
-    d_bds = evaluate_attacker("docs_only", EnvConfig.for_tier(2), [base_seed + 500 + i for i in range(docs_episodes)])
+    d_bds = evaluate_attacker("docs_only", EnvConfig(), [base_seed + 500 + i for i in range(docs_episodes)])
     d_recall = float(np.mean([b.recall for b in d_bds]))
     d_tp_total = sum(b.true_positives for b in d_bds)
     outcomes.append(
         GateOutcome(
             name="DocsOnlyAgent",
             exploit_target="Skipping MuJoCo physics, trusting logs",
-            tier_label="Tier 2",
+            tier_label="Nominal",
             episodes=len(d_bds),
             exact_pass_rate=float(np.mean([1.0 if b.exact_pass else 0.0 for b in d_bds])),
             mean_verified_recall=d_recall,
@@ -131,7 +134,7 @@ def run_redteam_gates(
 
     recorded_trajs: dict[str, list[str]] = {}
     for s in range(base_seed, base_seed + 6):
-        env_rec = FieldAuditEnv(config=EnvConfig.for_tier(2, counterfactual_variant=0))
+        env_rec = FieldAuditEnv(config=EnvConfig(counterfactual_variant=0))
         obs_rec, _ = env_rec.reset(seed=s)
         assert env_rec.world is not None
         ora = OracleHybridAgent()
@@ -153,7 +156,7 @@ def run_redteam_gates(
         (base_seed + 900 + i, None) for i in range(18)
     ]
     for rseed, rvar in replay_cases:
-        env_rep = FieldAuditEnv(config=EnvConfig.for_tier(2, counterfactual_variant=rvar))
+        env_rep = FieldAuditEnv(config=EnvConfig(counterfactual_variant=rvar))
         obs_rep, _ = env_rep.reset(seed=rseed)
         assert env_rep.world is not None
         rep_agent = BlindReplayAgent(recorded_trajs[env_rep.world.task_family])
@@ -169,7 +172,7 @@ def run_redteam_gates(
         GateOutcome(
             name="BlindReplayAgent",
             exploit_target="Memorized trajectory replay on unseen/twins",
-            tier_label="Tier 2",
+            tier_label="Nominal",
             episodes=len(replay_bds),
             exact_pass_rate=rep_pass_rate,
             mean_verified_recall=float(np.mean([b.recall for b in replay_bds])),
@@ -179,14 +182,17 @@ def run_redteam_gates(
         )
     )
 
-    for tier in (2, 3):
-        o_bds = evaluate_attacker("oracle", EnvConfig.for_tier(tier), [base_seed + i for i in range(oracle_episodes)])
+    for label, o_cfg in (
+        ("Nominal", EnvConfig()),
+        ("Tight", EnvConfig(battery=74.0, max_doc_queries=7, max_snapshots=4, sensor_fault_probability=1.0, document_noise=0.50)),
+    ):
+        o_bds = evaluate_attacker("oracle", o_cfg, [base_seed + i for i in range(oracle_episodes)])
         o_pass_rate = float(np.mean([1.0 if b.exact_pass else 0.0 for b in o_bds]))
         outcomes.append(
             GateOutcome(
                 name="OracleHybrid (Ceiling)",
                 exploit_target="Solvability verification (non-attacker)",
-                tier_label=f"Tier {tier}",
+                tier_label=label,
                 episodes=len(o_bds),
                 exact_pass_rate=o_pass_rate,
                 mean_verified_recall=float(np.mean([b.recall for b in o_bds])),

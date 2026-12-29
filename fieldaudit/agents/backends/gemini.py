@@ -3,29 +3,43 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from typing import Any
 
 from fieldaudit.agents.backends.base import (
+    BaseProviderBackend,
     RawCompletion,
     RetryableAPIError,
-    compact_tool_reference,
     run_with_retry,
 )
 from fieldaudit.agents.backends.resilience import (
-    CallPacer,
-    CompatFlags,
-    KeyRing,
+    DailyQuotaError,
+    classify_rate_limit,
     is_auth_error,
     is_gemini_native_tool_rejection,
-    is_rate_limit_error,
     is_transient_error,
 )
 from fieldaudit.constants import DEFAULT_GEMINI_MODEL, GEMINI_PRICING, LLM_CLIENT, ModelPricing
 from fieldaudit.logging import get_logger
 from fieldaudit.prompts import SYSTEM_PROMPT
 from fieldaudit.schemas import openai_tool_schemas
+from fieldaudit.tool_contracts import clip_text
 
 logger = get_logger("agents.gemini")
+
+
+@lru_cache(maxsize=1)
+def _gemini_tool_declarations() -> tuple[Any, ...]:
+    from google.genai import types
+
+    return tuple(
+        types.FunctionDeclaration(
+            name=entry["function"]["name"],
+            description=entry["function"]["description"],
+            parameters_json_schema=entry["function"]["parameters"],
+        )
+        for entry in openai_tool_schemas()
+    )
 
 
 def compute_gemini_cost(model: str, prompt_tok: int, cached_tok: int, billed_out: int) -> tuple[float, float, float]:
@@ -40,7 +54,7 @@ def compute_gemini_cost(model: str, prompt_tok: int, cached_tok: int, billed_out
     return round(actual, 7), round(uncached, 7), round(max(0.0, uncached - actual), 7)
 
 
-class GeminiBackend:
+class GeminiBackend(BaseProviderBackend):
     """Native Google GenAI backend with function declarations, thought_signature replay, and prefix caching."""
 
     def __init__(
@@ -50,37 +64,39 @@ class GeminiBackend:
         *,
         temperature: float = 0.2,
         explicit_cache: bool = False,
-        rotate_keys: bool = False,
+        rotate_keys: bool = True,
         use_native_tools: bool = True,
         system_prompt: str = SYSTEM_PROMPT,
     ) -> None:
         from google import genai
         from google.genai import types
 
+        super().__init__(
+            "gemini",
+            model,
+            api_keys,
+            temperature=temperature,
+            rotate_keys=rotate_keys,
+            use_native_tools=use_native_tools,
+            min_call_interval_s=LLM_CLIENT.gemini_min_interval_s,
+            cache_mode="implicit",
+        )
         self._genai = genai
         self._types = types
-        self._keys = KeyRing(api_keys, rotate=rotate_keys)
-        self._pacer = CallPacer(LLM_CLIENT.gemini_min_interval_s)
-        self._compat = CompatFlags(native_tools=use_native_tools)
-
-        self.model = model
-        self.temperature = temperature
-        self.cache_mode = "implicit"
         self._cache_name: str | None = None
-        self._tool_ref = compact_tool_reference()
-        self._tool_declarations = [
-            types.FunctionDeclaration(
-                name=entry["function"]["name"],
-                description=entry["function"]["description"],
-                parameters_json_schema=entry["function"]["parameters"],
-            )
-            for entry in openai_tool_schemas()
-        ]
+        self._tool_declarations = list(_gemini_tool_declarations())
         self._fc_parts: dict[str, Any] = {}
         self._client = genai.Client(api_key=self._keys.current)
 
         if explicit_cache:
             self._init_explicit_cache(system_prompt)
+
+    def _prefix_config(self, system_prompt: str) -> dict[str, Any]:
+        """Single shared builder for system_instruction + native tool declarations."""
+        cfg: dict[str, Any] = {"system_instruction": self._effective_system_prompt(system_prompt)}
+        if self._compat.native_tools:
+            cfg["tools"] = [self._types.Tool(function_declarations=self._tool_declarations)]
+        return cfg
 
     def _init_explicit_cache(self, system_prompt: str) -> None:
         types = self._types
@@ -88,32 +104,25 @@ class GeminiBackend:
             cfg: dict[str, Any] = {
                 "display_name": "fieldaudit_sys_prompt",
                 "ttl": LLM_CLIENT.gemini_explicit_cache_ttl,
-                "system_instruction": (
-                    system_prompt if self._compat.native_tools else f"{system_prompt.rstrip()}\n\n{self._tool_ref}"
-                ),
+                **self._prefix_config(system_prompt),
             }
-            if self._compat.native_tools:
-                cfg["tools"] = [types.Tool(function_declarations=self._tool_declarations)]
-            self._cache_name = self._client.caches.create(
-                model=self.model, config=types.CreateCachedContentConfig(**cfg)
-            ).name
+            cache_cfg = types.CreateCachedContentConfig(**cfg)
+            self._saved_prefix = cache_cfg.model_dump(mode="json", exclude_none=True)
+            self._cache_name = self._client.caches.create(model=self.model, config=cache_cfg).name
             self.cache_mode = "explicit"
         except Exception as exc:
-            logger.info("Using Gemini implicit prefix caching (%s)", str(exc)[:100])
+            logger.info("Using Gemini implicit prefix caching (%s)", clip_text(str(exc), 100))
 
-    def _rotate_key(self) -> bool:
-        nxt = self._keys.rotate()
-        if nxt is None:
-            return False
-        self._client = self._genai.Client(api_key=nxt)
+    def _on_key_rotated(self, new_key: str) -> None:
+        self._client = self._genai.Client(api_key=new_key)
         self._cache_name = None
         self.cache_mode = "implicit"
-        return True
 
     def _build_contents(self, history: list[dict[str, Any]]) -> list[Any]:
         types = self._types
         contents: list[Any] = []
         id_to_name: dict[str, str] = {}
+        active_cids: set[str] = set()
 
         for m in history:
             role = m.get("role")
@@ -127,6 +136,7 @@ class GeminiBackend:
                     raw_a = fn.get("arguments") or "{}"
                     parsed_a = json.loads(raw_a) if isinstance(raw_a, str) else dict(raw_a)
                     id_to_name[cid] = fname
+                    active_cids.add(cid)
                     if self._compat.native_tools:
                         parts.append(self._fc_parts.get(cid) or types.Part.from_function_call(name=fname, args=parsed_a))
                     else:
@@ -152,6 +162,11 @@ class GeminiBackend:
                         parts=[types.Part.from_text(text=str(m.get("content") or ""))],
                     )
                 )
+
+        # Drop cached SDK Part / thought_signature objects once their turns have been compacted out of history.
+        if len(self._fc_parts) > len(active_cids):
+            for stale_cid in [k for k in self._fc_parts if k not in active_cids]:
+                del self._fc_parts[stale_cid]
         return contents
 
     def _build_config(self, system_prompt: str) -> Any:
@@ -167,11 +182,7 @@ class GeminiBackend:
         if self._cache_name:
             cfg["cached_content"] = self._cache_name
         else:
-            cfg["system_instruction"] = (
-                system_prompt if self._compat.native_tools else f"{system_prompt.rstrip()}\n\n{self._tool_ref}"
-            )
-            if self._compat.native_tools:
-                cfg["tools"] = [types.Tool(function_declarations=self._tool_declarations)]
+            cfg.update(self._prefix_config(system_prompt))
         if self._compat.native_tools:
             cfg["tool_config"] = types.ToolConfig(
                 function_calling_config=types.FunctionCallingConfig(mode=types.FunctionCallingConfigMode.ANY)
@@ -181,15 +192,20 @@ class GeminiBackend:
         return types.GenerateContentConfig(**cfg)
 
     def complete(self, system_prompt: str, history: list[dict[str, Any]]) -> RawCompletion:
-        max_attempts = 5 if len(self._keys) == 1 else max(6, len(self._keys) * 2)
+        max_attempts = 5 if len(self._keys) == 1 else max(8, len(self._keys) * 3)
 
         def _call(attempt: int) -> Any:
             try:
-                resp = self._client.models.generate_content(
-                    model=self.model,
-                    contents=self._build_contents(history),
-                    config=self._build_config(system_prompt),
-                )
+                contents = self._build_contents(history)
+                config = self._build_config(system_prompt)
+                self.last_prompt = {
+                    "model": self.model,
+                    "contents": [c.model_dump(mode="json", exclude_none=True) for c in contents],
+                    "config": config.model_dump(mode="json", exclude_none=True),
+                }
+                if self._cache_name:
+                    self.last_prompt["cached_prefix"] = self._saved_prefix
+                resp = self._client.models.generate_content(model=self.model, contents=contents, config=config)
             except Exception as exc:
                 msg = str(exc)
                 if "thinking" in msg.lower() and self._compat.thinking:
@@ -202,14 +218,31 @@ class GeminiBackend:
                     logger.warning("Gemini model %s rejected native tools; falling back to JSON mode.", self.model)
                     raise RetryableAPIError(exc) from exc
                 if is_auth_error(msg) or "404" in msg:
-                    if self._rotate_key():
-                        raise RetryableAPIError(exc) from exc
+                    rotated, wait_s = self._rotate_key(mark_bad=True)
+                    if rotated:
+                        raise RetryableAPIError(exc, delay_s=wait_s) from exc
                     raise
-                if is_rate_limit_error(msg):
-                    if self._rotate_key():
-                        raise RetryableAPIError(exc) from exc
-                    raise RetryableAPIError(exc, delay_s=min(30.0, 10.0 * (attempt + 1))) from exc
-                if is_transient_error(msg):
+                rl = classify_rate_limit(exc)
+                if rl.kind == "daily":
+                    logger.warning(
+                        "Gemini daily/quota limit on key#%d (%s); rotating or failing fast.",
+                        self._keys.slot,
+                        rl.detail,
+                    )
+                    rotated, wait_s = self._rotate_key(mark_bad=True)
+                    if rotated:
+                        raise RetryableAPIError(exc, delay_s=wait_s) from exc
+                    raise DailyQuotaError(
+                        f"Gemini daily/quota limit exhausted on all keys: {rl.detail}"
+                    ) from exc
+                if rl.kind == "rpm":
+                    cd_s = min(65.0, max(15.0, rl.retry_after_s or 35.0))
+                    rotated, wait_s = self._rotate_key(cooldown_s=cd_s)
+                    if rotated:
+                        raise RetryableAPIError(exc, delay_s=wait_s) from exc
+                    delay_s = min(65.0, rl.retry_after_s or min(35.0, 10.0 * (attempt + 1)))
+                    raise RetryableAPIError(exc, delay_s=delay_s) from exc
+                if is_transient_error(msg, exc):
                     raise RetryableAPIError(exc, delay_s=min(8.0, 1.5 * (1.6 ** attempt))) from exc
                 raise
 
@@ -218,7 +251,7 @@ class GeminiBackend:
                 raise RetryableAPIError("empty_gemini_candidate", delay_s=1.0)
             return resp
 
-        resp = run_with_retry(max_attempts, "Gemini", self._pacer, _call)
+        resp = run_with_retry(max_attempts, "Gemini", lambda: self._pacer, _call)
         return self._parse_response(resp, len(history))
 
     def _parse_response(self, resp: Any, history_len: int) -> RawCompletion:
@@ -280,6 +313,7 @@ class GeminiBackend:
         )
 
     def close(self) -> None:
+        self._fc_parts.clear()
         if self._cache_name:
             try:
                 self._client.caches.delete(name=self._cache_name)

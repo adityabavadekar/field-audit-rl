@@ -6,24 +6,19 @@ import json
 from typing import Any
 
 from fieldaudit.agents.backends.base import (
+    BaseProviderBackend,
     RawCompletion,
     RetryableAPIError,
-    compact_tool_reference,
     run_with_retry,
 )
 from fieldaudit.agents.backends.resilience import (
-    CallPacer,
-    CompatFlags,
+    DailyQuotaError,
     FreeModelFallback,
-    KeyRing,
     apply_local_serving_kwargs,
-    drop_middle_messages,
+    classify_rate_limit,
     is_auth_error,
-    is_context_length_error,
     is_openai_native_tool_rejection,
-    is_rate_limit_error,
     is_transient_error,
-    window_history,
 )
 from fieldaudit.constants import LLM_CLIENT, OPENROUTER_BASE_URL
 from fieldaudit.logging import get_logger
@@ -32,8 +27,8 @@ from fieldaudit.schemas import openai_tool_schemas
 logger = get_logger("agents.openai_compat")
 
 
-class OpenRouterBackend:
-    """OpenAI-compatible client with native tool calling, usage/cache telemetry, and isolated resilience."""
+class OpenRouterBackend(BaseProviderBackend):
+    """OpenAI-compatible client (OpenRouter, NVIDIA NIM, Ollama, vLLM) with native tools and key-ring resilience."""
 
     def __init__(
         self,
@@ -47,44 +42,47 @@ class OpenRouterBackend:
         min_call_interval_s: float = LLM_CLIENT.openrouter_min_interval_s,
         max_tokens: int = LLM_CLIENT.openrouter_max_tokens,
         max_history_messages: int | None = None,
+        pool_name: str = "openrouter",
+        cache_mode: str = "openrouter_prefix",
+        timeout_s: float = 120.0,
     ) -> None:
         from openai import OpenAI
 
+        self._models = FreeModelFallback(model, enabled=enable_free_fallback)
+        super().__init__(
+            pool_name,
+            self._models.current,
+            api_keys,
+            temperature=temperature,
+            rotate_keys=True,
+            use_native_tools=use_native_tools,
+            min_call_interval_s=min_call_interval_s,
+            cache_mode=cache_mode,
+        )
         self._OpenAI = OpenAI
         self._base_url = base_url
-        self._keys = KeyRing(api_keys, rotate=True)
-        self._models = FreeModelFallback(model, enabled=enable_free_fallback)
-        self._pacer = CallPacer(min_call_interval_s)
-        self._compat = CompatFlags(native_tools=use_native_tools)
-
-        self.model = self._models.current
-        self.temperature = temperature
-        self.cache_mode = "openrouter_prefix"
         self._max_tokens = max_tokens
-        self._max_history_messages = max_history_messages
-        self._tool_ref = compact_tool_reference()
+        self._timeout_s = float(timeout_s)
+        # max_history_messages is accepted for backwards compatibility. The agent owns history.
         self._tool_schemas = openai_tool_schemas() if use_native_tools else None
         self._client = self._make_client(self._keys.current)
 
     def _make_client(self, api_key: str) -> Any:
+        headers = dict(LLM_CLIENT.openrouter_headers) if "openrouter.ai" in self._base_url else {}
         return self._OpenAI(
             base_url=self._base_url,
             api_key=api_key,
-            default_headers=dict(LLM_CLIENT.openrouter_headers),
+            default_headers=headers or None,
+            timeout=self._timeout_s,
+            max_retries=0,
         )
 
-    def _rotate_key(self) -> bool:
-        nxt = self._keys.rotate()
-        if nxt is None:
-            return False
+    def _on_key_rotated(self, new_key: str) -> None:
         self._client.close()
-        self._client = self._make_client(nxt)
-        return True
+        self._client = self._make_client(new_key)
 
     def _build_messages(self, system_prompt: str, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        trimmed = window_history(history, self._max_history_messages)
-        sys_content = system_prompt if self._compat.native_tools else f"{system_prompt.rstrip()}\n\n{self._tool_ref}"
-        return [{"role": "system", "content": sys_content}, *trimmed]
+        return [{"role": "system", "content": self._effective_system_prompt(system_prompt)}, *history]
 
     def _build_request_kwargs(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
@@ -105,13 +103,15 @@ class OpenRouterBackend:
 
     def complete(self, system_prompt: str, history: list[dict[str, Any]]) -> RawCompletion:
         messages = self._build_messages(system_prompt, history)
-        max_attempts = max(10, len(self._keys) + len(self._models) * 2)
+        max_attempts = max(18, len(self._keys) * 4 + len(self._models) * 2)
         same_model_retries = 0
 
         def _call(attempt: int) -> Any:
             nonlocal messages, same_model_retries
             try:
-                return self._client.chat.completions.create(**self._build_request_kwargs(messages))
+                request = self._build_request_kwargs(messages)
+                self.last_prompt = request
+                return self._client.chat.completions.create(**request)
             except Exception as exc:
                 msg = str(exc)
                 if self._compat.parallel_tool_calls and "parallel_tool_calls" in msg.lower():
@@ -120,36 +120,87 @@ class OpenRouterBackend:
                 if self._compat.response_format and "response_format" in msg.lower():
                     self._compat.response_format = False
                     raise RetryableAPIError(exc) from exc
-                if is_context_length_error(msg):
-                    trimmed = drop_middle_messages(messages)
-                    if trimmed is not None:
-                        messages = trimmed
-                        raise RetryableAPIError(exc) from exc
                 if self._compat.native_tools and is_openai_native_tool_rejection(msg):
                     self._compat.native_tools = False
                     messages = self._build_messages(system_prompt, history)
                     logger.warning("Model %s rejected native tools; falling back to JSON prompt mode.", self.model)
                     raise RetryableAPIError(exc) from exc
-                if is_auth_error(msg) and self._rotate_key():
-                    raise RetryableAPIError(exc) from exc
-                if is_rate_limit_error(msg) or is_transient_error(msg) or "404" in msg:
-                    if "404" not in msg and same_model_retries < 2:
-                        same_model_retries += 1
-                        raise RetryableAPIError(exc, delay_s=2.5 * same_model_retries) from exc
-                    if self._rotate_key():
+                if is_auth_error(msg):
+                    rotated, wait_s = self._rotate_key(mark_bad=True)
+                    if rotated:
+                        raise RetryableAPIError(exc, delay_s=wait_s) from exc
+                    raise
+                rl = classify_rate_limit(exc)
+                if rl.kind == "daily":
+                    logger.warning(
+                        "%s daily/quota limit on key#%d (%s); rotating or failing fast.",
+                        self._pool_name,
+                        self._keys.slot,
+                        rl.detail,
+                    )
+                    rotated, wait_s = self._rotate_key(mark_bad=True)
+                    if rotated:
                         same_model_retries = 0
-                        raise RetryableAPIError(exc) from exc
+                        raise RetryableAPIError(exc, delay_s=wait_s) from exc
                     nxt_model = self._models.rotate()
                     if nxt_model is not None:
                         self.model = nxt_model
                         same_model_retries = 0
-                        self._client.close()
-                        self._client = self._make_client(self._keys.reset())
+                        self._on_key_rotated(self._keys.reset())
+                        raise RetryableAPIError(exc) from exc
+                    raise DailyQuotaError(
+                        f"{self._pool_name} daily/quota limit exhausted on all keys: {rl.detail}"
+                    ) from exc
+                if rl.kind == "rpm":
+                    if rl.shared_upstream:
+                        delay_s = min(
+                            30.0,
+                            max(rl.retry_after_s or 0.0, 2.0 * (1.45 ** min(attempt, 8))),
+                        )
+                        logger.warning(
+                            "%s upstream rate limit (%s); retrying in %.1fs (attempt %d/%d).",
+                            self._pool_name,
+                            rl.detail,
+                            delay_s,
+                            attempt + 1,
+                            max_attempts,
+                        )
+                        if attempt > 0 and attempt % 3 == 0:
+                            self._rotate_key(cooldown_s=0.0)
+                        raise RetryableAPIError(exc, delay_s=delay_s) from exc
+                    cd_s = min(65.0, max(15.0, rl.retry_after_s or 25.0))
+                    rotated, wait_s = self._rotate_key(cooldown_s=cd_s)
+                    if rotated:
+                        same_model_retries = 0
+                        delay_s = min(65.0, max(wait_s, rl.retry_after_s or 0.0))
+                        raise RetryableAPIError(exc, delay_s=delay_s) from exc
+                    nxt_model = self._models.rotate()
+                    if nxt_model is not None:
+                        self.model = nxt_model
+                        same_model_retries = 0
+                        self._on_key_rotated(self._keys.reset())
+                        raise RetryableAPIError(exc) from exc
+                    delay_s = min(65.0, rl.retry_after_s or min(30.0, 5.0 * (attempt + 1)))
+                    raise RetryableAPIError(exc, delay_s=delay_s) from exc
+                if is_transient_error(msg, exc) or "404" in msg:
+                    if "404" not in msg and same_model_retries < 2:
+                        same_model_retries += 1
+                        raise RetryableAPIError(exc, delay_s=2.5 * same_model_retries) from exc
+                    rotated, wait_s = self._rotate_key(cooldown_s=0.0)
+                    if rotated:
+                        same_model_retries = 0
+                        raise RetryableAPIError(exc, delay_s=wait_s) from exc
+                    nxt_model = self._models.rotate()
+                    if nxt_model is not None:
+                        self.model = nxt_model
+                        same_model_retries = 0
+                        self._on_key_rotated(self._keys.reset())
                         raise RetryableAPIError(exc) from exc
                     raise RetryableAPIError(exc, delay_s=min(14.0, 2.5 * (1.5 ** attempt))) from exc
                 raise
 
-        resp = run_with_retry(max_attempts, "OpenRouter", self._pacer, _call)
+        label = self._pool_name.capitalize()
+        resp = run_with_retry(max_attempts, label, lambda: self._pacer, _call)
         return self._parse_response(resp)
 
     def _parse_response(self, resp: Any) -> RawCompletion:

@@ -20,6 +20,11 @@ class Room:
     is_dark: bool = False
     legacy_units: bool = False
     rf_dead_zone: bool = False
+    elevation_z: float = 0.0
+    radius: float = 2.0
+    shape: Literal["rect", "round", "cave", "joined", "terrace"] = "rect"
+    polygon: tuple[tuple[float, float], ...] = ()
+    zone_hint: str = ""
 
 
 @dataclass(frozen=True)
@@ -28,12 +33,14 @@ class Doorway:
     room_b: str
     x: float
     y: float
-    orientation: Literal["horizontal", "vertical"]
+    orientation: Literal["horizontal", "vertical", "angled"]
     width: float
     door_id: str | None = None
     motorized: bool = False
     initially_closed: bool = False
     interlock_entity: str | None = None
+    yaw: float = 0.0
+    z_base: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -44,6 +51,25 @@ class WallSegment:
     half_x: float
     half_y: float
     height: float
+    yaw: float = 0.0
+    z_base: float = 0.0
+    rgba: tuple[float, float, float, float] | None = None
+
+
+@dataclass(frozen=True)
+class FloorSurface:
+    name: str
+    x: float
+    y: float
+    z: float
+    half_x: float
+    half_y: float
+    half_z: float
+    yaw: float = 0.0
+    pitch: float = 0.0
+    rgba: tuple[float, float, float, float] = (0.30, 0.34, 0.40, 1.0)
+    is_ramp: bool = False
+    shape: Literal["box", "cylinder"] = "box"
 
 
 @dataclass(frozen=True)
@@ -57,6 +83,9 @@ class StaticObstacle:
     half_y: float
     height: float
     mass_kg: float = 240.0
+    yaw: float = 0.0
+    z_base: float = 0.0
+    shape: Literal["box", "cylinder"] = "box"
 
 
 @dataclass(frozen=True)
@@ -149,8 +178,8 @@ class Document:
 class DynamicEntityConfig:
     agv_waypoints: tuple[tuple[float, float], ...]
     agv_speed: float
-    tech_waypoints: tuple[tuple[float, float], ...]
-    tech_speed: float
+    agv_pause_s: float = 0.65
+    traffic_density: float = 0.5
 
 
 @dataclass(frozen=True)
@@ -171,25 +200,77 @@ class FacilityWorld:
     subfloor_room_id: str
     clue_room_id: str
     authorized_room_id: str
-    initial_battery_override: float | None
     spawn_x: float
     spawn_y: float
     spawn_yaw: float
     bounds: tuple[float, float, float, float]
+    factors: dict[str, object] = field(default_factory=dict)
+    floor_surfaces: tuple[FloorSurface, ...] = ()
+    layout_style: str = "grid"
     room_map: dict[str, Room] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "room_map", {r.room_id: r for r in self.rooms})
 
+    @staticmethod
+    def _point_in_polygon(x: float, y: float, poly: tuple[tuple[float, float], ...]) -> bool:
+        inside = False
+        n = len(poly)
+        j = n - 1
+        for i in range(n):
+            xi, yi = poly[i]
+            xj, yj = poly[j]
+            if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / (yj - yi + 1e-12) + xi):
+                inside = not inside
+            j = i
+        return inside
+
     def room_at(self, x: float, y: float) -> str:
         best_id = self.rooms[0].room_id
         best_d2 = float("inf")
         for r in self.rooms:
-            half = r.size * 0.5
-            if abs(x - r.center_x) <= half and abs(y - r.center_y) <= half:
-                return r.room_id
+            if r.polygon:
+                if self._point_in_polygon(x, y, r.polygon):
+                    return r.room_id
+            elif r.shape in ("round", "cave"):
+                if (x - r.center_x) ** 2 + (y - r.center_y) ** 2 <= r.radius ** 2:
+                    return r.room_id
+            else:
+                half = r.size * 0.5
+                if abs(x - r.center_x) <= half and abs(y - r.center_y) <= half:
+                    return r.room_id
             d2 = (x - r.center_x) ** 2 + (y - r.center_y) ** 2
             if d2 < best_d2:
                 best_d2 = d2
                 best_id = r.room_id
         return best_id
+
+    def resolve_room(self, room_ref: str) -> Room | None:
+        """Resolve a room by ID (e.g. 'R6'), full name, combined label, or unambiguous substring."""
+        raw = room_ref.strip()
+        if not raw:
+            return None
+        low = raw.lower()
+        norm = " ".join(low.replace("_", " ").replace("-", " ").replace(":", " ").replace("(", " ").replace(")", " ").split())
+
+        for r in self.rooms:
+            if r.room_id.lower() == low or r.name.lower() == low:
+                return r
+
+        for r in self.rooms:
+            rid_low = r.room_id.lower()
+            name_norm = " ".join(r.name.lower().replace("_", " ").replace("-", " ").split())
+            if norm == name_norm or norm == f"{rid_low} {name_norm}":
+                return r
+            tokens = norm.split()
+            if tokens and tokens[0] == rid_low:
+                return r
+
+        sub_matches = [
+            r
+            for r in self.rooms
+            if norm in " ".join(r.name.lower().replace("_", " ").replace("-", " ").split())
+        ]
+        if len(sub_matches) == 1:
+            return sub_matches[0]
+        return None

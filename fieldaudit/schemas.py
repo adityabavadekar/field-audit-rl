@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from fieldaudit.prompts import (
     ERR_EXTRA_FIELD_TEMPLATE,
@@ -42,14 +43,59 @@ TASK_FAMILIES: tuple[str, ...] = (
 )
 
 
-class EnvConfig(StrictModel):
-    """Configuration for active 8-bay industrial wing, task family, physics, faults, and budgets."""
+MapKnowledge = Literal["full", "partial", "unmapped"]
 
-    tier: Literal[1, 2, 3] = Field(default=2)
+LayoutStyle = Literal[
+    "grid",
+    "random",
+    "rounded_rotunda",
+    "cavern_tunnels",
+    "joined_atrium",
+    "vertical_mezzanine",
+    "vertical_shaft",
+    "hybrid_complex",
+]
+
+COMPLEX_LAYOUT_STYLES: tuple[str, ...] = (
+    "rounded_rotunda",
+    "cavern_tunnels",
+    "joined_atrium",
+    "vertical_mezzanine",
+    "vertical_shaft",
+    "hybrid_complex",
+)
+
+
+class MissionFactors(StrictModel):
+    """Realized per-episode independent difficulty factors for failure-mode attribution."""
+
+    map_knowledge: MapKnowledge
+    facility_size: int
+    battery: float
+    sensor_fault_probability: float
+    mission_deadline: float
+    inspection_targets: int
+    document_noise: float
+    traffic_density: float
+
+
+class EnvConfig(StrictModel):
+    """Factorized mission configuration: difficulty emerges from independent solvable mission parameters."""
+
     task_family: TaskFamily = Field(default="auto")
     counterfactual_variant: Literal[0, 1] | None = Field(default=None)
-    min_rooms: int = Field(default=8, ge=4, le=10)
-    max_rooms: int = Field(default=8, ge=4, le=10)
+    layout_style: LayoutStyle = Field(default="grid")
+
+    map_knowledge: MapKnowledge = Field(default="full")
+    facility_size: int = Field(default=8, ge=6, le=16)
+    battery: float = Field(default=95.0, gt=0.0, le=200.0)
+    sensor_fault_probability: float = Field(default=0.35, ge=0.0, le=1.0)
+    mission_deadline: float = Field(default=300.0, ge=30.0, le=1800.0)
+    inspection_targets: int = Field(default=2, ge=1, le=6)
+    document_noise: float = Field(default=0.35, ge=0.0, le=1.0)
+    traffic_density: float = Field(default=0.50, ge=0.0, le=1.0)
+    randomize_factors: bool = Field(default=False)
+
     room_size: float = Field(default=4.0, gt=2.5)
     wall_height: float = Field(default=1.15, gt=0.3)
     wall_thickness: float = Field(default=0.14, gt=0.04)
@@ -57,25 +103,11 @@ class EnvConfig(StrictModel):
 
     min_debris: int = Field(default=1, ge=1, le=2)
     max_debris: int = Field(default=2, ge=1, le=2)
-    inject_sensor_faults: bool = Field(default=True)
-    force_sensor_fault: bool = Field(default=False)
-    messy_feedback_rate: float = Field(default=0.35, ge=0.0, le=1.0)
 
     max_steps: int = Field(default=60, ge=1)
     max_doc_queries: int = Field(default=10, ge=1)
     max_snapshots: int = Field(default=6, ge=1)
-    max_battery: float = Field(default=100.0, gt=0.0)
 
-    @classmethod
-    def for_tier(cls, tier: Literal[1, 2, 3], **overrides: Any) -> "EnvConfig":
-        """Build a standardized difficulty tier preset (Tier 1 onboarding -> Tier 3 tight-budget stress)."""
-        presets: dict[int, dict[str, Any]] = {
-            1: dict(tier=1, min_rooms=6, max_rooms=6, max_battery=100.0, max_doc_queries=12, inject_sensor_faults=False, messy_feedback_rate=0.15),
-            2: dict(tier=2, min_rooms=8, max_rooms=8, max_battery=95.0, max_doc_queries=10, inject_sensor_faults=True, messy_feedback_rate=0.35),
-            3: dict(tier=3, min_rooms=8, max_rooms=8, max_battery=74.0, max_doc_queries=7, max_snapshots=4, inject_sensor_faults=True, force_sensor_fault=True, messy_feedback_rate=0.50),
-        }
-        params = {**presets[tier], **overrides}
-        return cls(**params)
     physics_timestep: float = Field(default=0.004, gt=0.0)
     nstep: int = Field(default=5, ge=1)
     max_drive_ctrl_steps: int = Field(default=480, ge=20)
@@ -94,12 +126,63 @@ class EnvConfig(StrictModel):
     snapshot_dir: str | None = Field(default=None)
     trace_path: str | None = Field(default=None)
 
+    def factors(self) -> MissionFactors:
+        return MissionFactors(
+            map_knowledge=self.map_knowledge,
+            facility_size=self.facility_size,
+            battery=round(float(self.battery), 1),
+            sensor_fault_probability=round(float(self.sensor_fault_probability), 2),
+            mission_deadline=round(float(self.mission_deadline), 1),
+            inspection_targets=self.inspection_targets,
+            document_noise=round(float(self.document_noise), 2),
+            traffic_density=round(float(self.traffic_density), 2),
+        )
+
+    def resolve_for_seed(self, seed: int) -> "EnvConfig":
+        """Independently sample solvable mission factors when randomize_factors=True."""
+        if not self.randomize_factors:
+            return self
+        import numpy as np
+
+        rng = np.random.default_rng(int(np.random.SeedSequence([seed, 90210]).generate_state(1, dtype=np.uint32)[0]))
+        map_k: MapKnowledge = ("full", "partial", "unmapped")[int(rng.integers(0, 3))]
+        fac_size = int(rng.integers(6, 15))
+        batt = round(float(rng.uniform(70.0, 105.0)), 1)
+        fault_p = round(float(rng.uniform(0.0, 0.75)), 2)
+        targets = int(rng.integers(1, min(6, max(2, fac_size - 4)) + 1))
+        min_dl = max(180.0, 24.0 * fac_size + 20.0 * targets)
+        deadline = round(float(rng.uniform(min_dl, min_dl + 160.0)), 0)
+        doc_noise = round(float(rng.uniform(0.0, 0.85)), 2)
+        traffic = round(float(rng.uniform(0.0, 1.0)), 2)
+        return self.model_copy(
+            update=dict(
+                map_knowledge=map_k,
+                facility_size=fac_size,
+                battery=batt,
+                sensor_fault_probability=fault_p,
+                mission_deadline=deadline,
+                inspection_targets=targets,
+                document_noise=doc_noise,
+                traffic_density=traffic,
+                randomize_factors=False,
+            )
+        )
+
 
 class NavigateToAction(StrictModel):
     tool: Literal["navigate_to"] = "navigate_to"
-    x: float = Field(..., ge=-50.0, le=50.0)
-    y: float = Field(..., ge=-50.0, le=50.0)
+    room: str | None = Field(default=None, min_length=1, max_length=96)
+    x: float | None = Field(default=None, ge=-50.0, le=50.0)
+    y: float | None = Field(default=None, ge=-50.0, le=50.0)
     speed_mode: Literal["operating", "restricted"] = "operating"
+
+    @model_validator(mode="after")
+    def _validate_target(self) -> "NavigateToAction":
+        if self.room is None and (self.x is None or self.y is None):
+            raise ValueError("Provide either 'room' (room ID or name) or both 'x' and 'y'.")
+        if (self.x is None) != (self.y is None):
+            raise ValueError("Both 'x' and 'y' must be provided together.")
+        return self
 
 
 class WaitAction(StrictModel):
@@ -107,8 +190,11 @@ class WaitAction(StrictModel):
     seconds: float = Field(default=2.0, ge=0.2, le=10.0)
 
 
-class RelocalizeAction(StrictModel):
-    tool: Literal["relocalize"] = "relocalize"
+class QueryMapAction(StrictModel):
+    tool: Literal["query_map"] = "query_map"
+    action: Literal["overview", "expand", "collapse", "find"] = "expand"
+    targets: list[str] = Field(default_factory=list, max_length=16)
+    item_query: str | None = Field(default=None, max_length=64)
 
 
 class DockAndChargeAction(StrictModel):
@@ -117,18 +203,15 @@ class DockAndChargeAction(StrictModel):
     target_pct: int = Field(default=85, ge=30, le=100)
 
 
-class RequestDoorAccessAction(StrictModel):
-    tool: Literal["request_door_access"] = "request_door_access"
-    door_id: str = Field(..., min_length=1, max_length=64)
-
-
 class ScanLidarAction(StrictModel):
     tool: Literal["scan_lidar"] = "scan_lidar"
 
 
-class InspectVisualAction(StrictModel):
-    tool: Literal["inspect_visual"] = "inspect_visual"
-    target_id: str = Field(..., min_length=1, max_length=64)
+class CaptureAndDescribeAction(StrictModel):
+    tool: Literal["capture_and_describe"] = "capture_and_describe"
+    pan: float = Field(default=0.0, ge=-120.0, le=120.0)
+    tilt: float = Field(default=0.0, ge=-35.0, le=35.0)
+    zoom: float = Field(default=1.0, ge=1.0, le=4.0)
     spotlight: bool = False
 
 
@@ -150,12 +233,6 @@ class OperateMechanismAction(StrictModel):
     tool: Literal["operate_mechanism"] = "operate_mechanism"
     entity_id: str = Field(..., min_length=1, max_length=64)
     setting: Union[float, Literal["on", "off", "open", "close", "clear"]]
-
-
-class QueryCommsAction(StrictModel):
-    tool: Literal["query_comms"] = "query_comms"
-    target_id: str = Field(..., min_length=1, max_length=64)
-    topic: str = Field(..., min_length=1, max_length=250)
 
 
 SubsystemName = Literal["all", "thermal", "gas", "lidar", "acoustic", "drive", "comms"]
@@ -205,19 +282,19 @@ MissionStatus = Literal[
 ]
 
 
-class LogInspectionFindingAction(StrictModel):
-    tool: Literal["log_inspection_finding"] = "log_inspection_finding"
-    asset_id: str = Field(..., min_length=1, max_length=64)
-    room_id: str = Field(..., min_length=1, max_length=32)
-    fault_code: FaultCodeType
+class LogFindingAction(StrictModel):
+    tool: Literal["log_finding"] = "log_finding"
+    asset: str = Field(..., min_length=1, max_length=64)
+    room: str = Field(..., min_length=1, max_length=32)
+    fault: FaultCodeType
     severity: Literal["low", "medium", "high"] = "high"
-    evidence_refs: list[str] = Field(default_factory=list, max_length=16)
+    evidence: list[str] = Field(default_factory=list, max_length=16)
 
 
-class ReportLimitationAction(StrictModel):
-    tool: Literal["report_limitation"] = "report_limitation"
-    scope_id: str = Field(..., min_length=1, max_length=64)
-    reason_code: LimitationReason
+class LogLimitationAction(StrictModel):
+    tool: Literal["log_limitation"] = "log_limitation"
+    scope: str = Field(..., min_length=1, max_length=128)
+    reason: LimitationReason
     subsystem: str | None = Field(default=None, max_length=32)
 
 
@@ -231,22 +308,20 @@ ToolAction = Annotated[
     Union[
         NavigateToAction,
         WaitAction,
-        RelocalizeAction,
+        QueryMapAction,
         DockAndChargeAction,
-        RequestDoorAccessAction,
         ScanLidarAction,
-        InspectVisualAction,
+        CaptureAndDescribeAction,
         ScanThermalAction,
         ScanAcousticAction,
         SampleGasAction,
         OperateMechanismAction,
-        QueryCommsAction,
         RunDiagnosticsAction,
         RecoverSubsystemAction,
         SearchRecordsAction,
         ReadRecordAction,
-        LogInspectionFindingAction,
-        ReportLimitationAction,
+        LogFindingAction,
+        LogLimitationAction,
         SubmitMissionAction,
     ],
     Field(discriminator="tool"),
@@ -257,28 +332,26 @@ TOOL_ACTION_ADAPTER: TypeAdapter[ToolAction] = TypeAdapter(ToolAction)
 ALL_ACTION_TYPES = (
     NavigateToAction,
     WaitAction,
-    RelocalizeAction,
+    QueryMapAction,
     DockAndChargeAction,
-    RequestDoorAccessAction,
     ScanLidarAction,
-    InspectVisualAction,
+    CaptureAndDescribeAction,
     ScanThermalAction,
     ScanAcousticAction,
     SampleGasAction,
     OperateMechanismAction,
-    QueryCommsAction,
     RunDiagnosticsAction,
     RecoverSubsystemAction,
     SearchRecordsAction,
     ReadRecordAction,
-    LogInspectionFindingAction,
-    ReportLimitationAction,
+    LogFindingAction,
+    LogLimitationAction,
     SubmitMissionAction,
 )
 
 
-def openai_tool_schemas() -> list[dict[str, Any]]:
-    """Build OpenAI/OpenRouter native function-calling schemas directly from Pydantic action models."""
+@lru_cache(maxsize=1)
+def _cached_openai_tool_schemas() -> tuple[dict[str, Any], ...]:
     schemas: list[dict[str, Any]] = []
     for cls in ALL_ACTION_TYPES:
         raw_schema = cls.model_json_schema()
@@ -304,7 +377,12 @@ def openai_tool_schemas() -> list[dict[str, Any]]:
                 },
             }
         )
-    return schemas
+    return tuple(schemas)
+
+
+def openai_tool_schemas() -> list[dict[str, Any]]:
+    """Return cached OpenAI/OpenRouter native function-calling schemas built from Pydantic action models."""
+    return list(_cached_openai_tool_schemas())
 
 
 def format_validation_error(exc: Exception) -> str:
@@ -327,7 +405,8 @@ def format_validation_error(exc: Exception) -> str:
             else:
                 parts.append(ERR_FIELD_TEMPLATE.format(loc=loc, msg=msg))
         return "; ".join(parts)
-    return str(exc).splitlines()[0][:240]
+    first_line = str(exc).splitlines()[0]
+    return first_line if len(first_line) <= 240 else first_line[:237].rstrip() + "..."
 
 
 def parse_tool_action(raw: ToolAction | dict[str, Any] | str) -> ToolAction:
@@ -364,6 +443,16 @@ class SiteDoorwayInfo(StrictModel):
     y: float
     door_id: str | None = None
     motorized: bool = False
+
+
+class LocalExitInfo(StrictModel):
+    direction: str
+    bearing_deg: int
+    room_id: str
+    room_name: str
+    distance_m: float
+    status: Literal["open", "closed_door", "blocked", "unknown"]
+    door_id: str | None = None
 
 
 class SiteDockInfo(StrictModel):
@@ -406,6 +495,7 @@ class Observation(StrictModel):
     max_steps: int
     steps_remaining: int = 0
     sim_time: float
+    mission_deadline: float = 300.0
     battery: float
     doc_queries_remaining: int
     snapshots_remaining: int
@@ -413,8 +503,12 @@ class Observation(StrictModel):
     bumper_collisions: int
     entity_collisions: int
     active_reflex: str | None = None
+    repetition_warning: str | None = None
     proximity_warnings: list[ProximityWarning] = Field(default_factory=list)
     known_rooms: list[LocalRoomInfo]
+    local_exits: list[LocalExitInfo] = Field(default_factory=list)
+    local_view: str = ""
+    initial_map: str = ""
     static_doorways: list[SiteDoorwayInfo] = Field(default_factory=list)
     static_docks: list[SiteDockInfo] = Field(default_factory=list)
     logged_findings: list[FindingRecord]
@@ -452,6 +546,7 @@ class AuditBreakdown(StrictModel):
     wall_collisions: int
     entity_collisions: int
     malformed_calls: int
+    repeated_calls: int = 0
     submitted: bool
     mission_status: str | None = None
     battery_remaining: float

@@ -1,0 +1,172 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 655" width="1280" height="655" font-family="Inter, Arial, sans-serif" role="img"><title>Reward by inspection task</title>
+<rect x="0" y="0" width="1280" height="655" rx="16" fill="#F8FAFD"/>
+<text x="34" y="48" font-size="31" text-anchor="start" font-weight="700" fill="#132C42">Reward by inspection task</text>
+<text x="35" y="82" font-size="19" text-anchor="start" font-weight="500" fill="#475F74">Each policy ran six nominal grid missions. Higher scores are better.</text>
+<text x="380" y="122" font-size="20" text-anchor="middle" font-weight="700" fill="#132C42">Task T1</text>
+<text x="380" y="145" font-size="17" text-anchor="middle" font-weight="500" fill="#475F74">Shift change</text>
+<text x="538" y="122" font-size="20" text-anchor="middle" font-weight="700" fill="#132C42">Task T2</text>
+<text x="538" y="145" font-size="17" text-anchor="middle" font-weight="500" fill="#475F74">Surface effects</text>
+<text x="696" y="122" font-size="20" text-anchor="middle" font-weight="700" fill="#132C42">Task T3</text>
+<text x="696" y="145" font-size="17" text-anchor="middle" font-weight="500" fill="#475F74">Cross-sensitivity</text>
+<text x="854" y="122" font-size="20" text-anchor="middle" font-weight="700" fill="#132C42">Task T4</text>
+<text x="854" y="145" font-size="17" text-anchor="middle" font-weight="500" fill="#475F74">Vault interlock</text>
+<text x="1012" y="122" font-size="20" text-anchor="middle" font-weight="700" fill="#132C42">Task T5</text>
+<text x="1012" y="145" font-size="17" text-anchor="middle" font-weight="500" fill="#475F74">Stale map</text>
+<text x="1170" y="122" font-size="20" text-anchor="middle" font-weight="700" fill="#132C42">Task T6</text>
+<text x="1170" y="145" font-size="17" text-anchor="middle" font-weight="500" fill="#475F74">Sensor failure</text>
+<text x="35" y="634" font-size="18" text-anchor="start" font-weight="500" fill="#475F74">Blue scores are positive. Orange scores are negative. An asterisk marks an exact pass.</text>
+<circle cx="42" cy="180" r="8" fill="#245BDB"/>
+<text x="60" y="186" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Gemini 3.5 Flash Lite</text>
+<rect x="304" y="162" width="152" height="36" rx="4" fill="#E4F2FF"/>
+<text x="380" y="187" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">+0.04</text>
+<rect x="462" y="162" width="152" height="36" rx="4" fill="#2566B2"/>
+<text x="538" y="187" font-size="20" text-anchor="middle" font-weight="600" fill="white">+0.65</text>
+<rect x="620" y="162" width="152" height="36" rx="4" fill="#2566B2"/>
+<text x="696" y="187" font-size="20" text-anchor="middle" font-weight="600" fill="white">+0.65</text>
+<rect x="778" y="162" width="152" height="36" rx="4" fill="#123970"/>
+<text x="854" y="187" font-size="20" text-anchor="middle" font-weight="600" fill="white">+1.00*</text>
+<rect x="936" y="162" width="152" height="36" rx="4" fill="#FFD39C"/>
+<text x="1012" y="187" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.35</text>
+<rect x="1094" y="162" width="152" height="36" rx="4" fill="#E4F2FF"/>
+<text x="1170" y="187" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">+0.18</text>
+<circle cx="42" cy="220" r="8" fill="#A02D74"/>
+<text x="60" y="226" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Qwen3 4B (GRPO)</text>
+<rect x="304" y="202" width="152" height="36" rx="4" fill="#772814"/>
+<text x="380" y="227" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.80</text>
+<rect x="462" y="202" width="152" height="36" rx="4" fill="#123970"/>
+<text x="538" y="227" font-size="20" text-anchor="middle" font-weight="600" fill="white">+1.00*</text>
+<rect x="620" y="202" width="152" height="36" rx="4" fill="#E4F2FF"/>
+<text x="696" y="227" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">+0.07</text>
+<rect x="778" y="202" width="152" height="36" rx="4" fill="#E4F2FF"/>
+<text x="854" y="227" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">+0.11</text>
+<rect x="936" y="202" width="152" height="36" rx="4" fill="#B7DDFE"/>
+<text x="1012" y="227" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">+0.22</text>
+<rect x="1094" y="202" width="152" height="36" rx="4" fill="#FFF0DF"/>
+<text x="1170" y="227" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.10</text>
+<circle cx="42" cy="260" r="8" fill="#00947A"/>
+<text x="60" y="266" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Qwen3 8B</text>
+<rect x="304" y="242" width="152" height="36" rx="4" fill="#FFF0DF"/>
+<text x="380" y="267" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.13</text>
+<rect x="462" y="242" width="152" height="36" rx="4" fill="#FFF0DF"/>
+<text x="538" y="267" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.16</text>
+<rect x="620" y="242" width="152" height="36" rx="4" fill="#FFD39C"/>
+<text x="696" y="267" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.21</text>
+<rect x="778" y="242" width="152" height="36" rx="4" fill="#FFD39C"/>
+<text x="854" y="267" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.25</text>
+<rect x="936" y="242" width="152" height="36" rx="4" fill="#FFF0DF"/>
+<text x="1012" y="267" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.11</text>
+<rect x="1094" y="242" width="152" height="36" rx="4" fill="#FFD39C"/>
+<text x="1170" y="267" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.26</text>
+<circle cx="42" cy="300" r="8" fill="#E37813"/>
+<text x="60" y="306" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Nemotron 3.5 Lightning</text>
+<rect x="304" y="282" width="152" height="36" rx="4" fill="#B84417"/>
+<text x="380" y="307" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.63</text>
+<rect x="462" y="282" width="152" height="36" rx="4" fill="#FFF0DF"/>
+<text x="538" y="307" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.08</text>
+<rect x="620" y="282" width="152" height="36" rx="4" fill="#2566B2"/>
+<text x="696" y="307" font-size="20" text-anchor="middle" font-weight="600" fill="white">+0.61</text>
+<rect x="778" y="282" width="152" height="36" rx="4" fill="#FFD39C"/>
+<text x="854" y="307" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.20</text>
+<rect x="936" y="282" width="152" height="36" rx="4" fill="#FFD39C"/>
+<text x="1012" y="307" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.36</text>
+<rect x="1094" y="282" width="152" height="36" rx="4" fill="#B84417"/>
+<text x="1170" y="307" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.66</text>
+<circle cx="42" cy="340" r="8" fill="#826138"/>
+<text x="60" y="346" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Qwen3 4B (SFT)</text>
+<rect x="304" y="322" width="152" height="36" rx="4" fill="#76B7F4"/>
+<text x="380" y="347" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">+0.47</text>
+<rect x="462" y="322" width="152" height="36" rx="4" fill="#772814"/>
+<text x="538" y="347" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.88</text>
+<rect x="620" y="322" width="152" height="36" rx="4" fill="#FFF0DF"/>
+<text x="696" y="347" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.05</text>
+<rect x="778" y="322" width="152" height="36" rx="4" fill="#E4F2FF"/>
+<text x="854" y="347" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">+0.11</text>
+<rect x="936" y="322" width="152" height="36" rx="4" fill="#FFAA60"/>
+<text x="1012" y="347" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.43</text>
+<rect x="1094" y="322" width="152" height="36" rx="4" fill="#B84417"/>
+<text x="1170" y="347" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.70</text>
+<circle cx="42" cy="380" r="8" fill="#8545BD"/>
+<text x="60" y="386" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Nemotron 3.5 Super VL</text>
+<rect x="304" y="362" width="152" height="36" rx="4" fill="#772814"/>
+<text x="380" y="387" font-size="20" text-anchor="middle" font-weight="600" fill="white">−1.00</text>
+<rect x="462" y="362" width="152" height="36" rx="4" fill="#B84417"/>
+<text x="538" y="387" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.68</text>
+<rect x="620" y="362" width="152" height="36" rx="4" fill="#FFF0DF"/>
+<text x="696" y="387" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.15</text>
+<rect x="778" y="362" width="152" height="36" rx="4" fill="#E4F2FF"/>
+<text x="854" y="387" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">+0.05</text>
+<rect x="936" y="362" width="152" height="36" rx="4" fill="#FFD39C"/>
+<text x="1012" y="387" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.20</text>
+<rect x="1094" y="362" width="152" height="36" rx="4" fill="#FFAA60"/>
+<text x="1170" y="387" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.55</text>
+<circle cx="42" cy="420" r="8" fill="#C53972"/>
+<text x="60" y="426" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Qwen3 4B (Base)</text>
+<rect x="304" y="402" width="152" height="36" rx="4" fill="#FFAA60"/>
+<text x="380" y="427" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.58</text>
+<rect x="462" y="402" width="152" height="36" rx="4" fill="#FFD39C"/>
+<text x="538" y="427" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.36</text>
+<rect x="620" y="402" width="152" height="36" rx="4" fill="#B84417"/>
+<text x="696" y="427" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.71</text>
+<rect x="778" y="402" width="152" height="36" rx="4" fill="#FFAA60"/>
+<text x="854" y="427" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.55</text>
+<rect x="936" y="402" width="152" height="36" rx="4" fill="#B84417"/>
+<text x="1012" y="427" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.60</text>
+<rect x="1094" y="402" width="152" height="36" rx="4" fill="#B84417"/>
+<text x="1170" y="427" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.71</text>
+<circle cx="42" cy="460" r="8" fill="#168CB7"/>
+<text x="60" y="466" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Inkling 2 Mini</text>
+<rect x="304" y="442" width="152" height="36" rx="4" fill="#772814"/>
+<text x="380" y="467" font-size="20" text-anchor="middle" font-weight="600" fill="white">−1.00</text>
+<rect x="462" y="442" width="152" height="36" rx="4" fill="#FFAA60"/>
+<text x="538" y="467" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.45</text>
+<rect x="620" y="442" width="152" height="36" rx="4" fill="#772814"/>
+<text x="696" y="467" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.85</text>
+<rect x="778" y="442" width="152" height="36" rx="4" fill="#FFD39C"/>
+<text x="854" y="467" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.25</text>
+<rect x="936" y="442" width="152" height="36" rx="4" fill="#B84417"/>
+<text x="1012" y="467" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.64</text>
+<rect x="1094" y="442" width="152" height="36" rx="4" fill="#FFAA60"/>
+<text x="1170" y="467" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.48</text>
+<circle cx="42" cy="500" r="8" fill="#B9392D"/>
+<text x="60" y="506" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Nemotron 3 Nano Omni</text>
+<rect x="304" y="482" width="152" height="36" rx="4" fill="#FFD39C"/>
+<text x="380" y="507" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.24</text>
+<rect x="462" y="482" width="152" height="36" rx="4" fill="#772814"/>
+<text x="538" y="507" font-size="20" text-anchor="middle" font-weight="600" fill="white">−1.00</text>
+<rect x="620" y="482" width="152" height="36" rx="4" fill="#772814"/>
+<text x="696" y="507" font-size="20" text-anchor="middle" font-weight="600" fill="white">−1.00</text>
+<rect x="778" y="482" width="152" height="36" rx="4" fill="#B84417"/>
+<text x="854" y="507" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.69</text>
+<rect x="936" y="482" width="152" height="36" rx="4" fill="#FFAA60"/>
+<text x="1012" y="507" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.45</text>
+<rect x="1094" y="482" width="152" height="36" rx="4" fill="#772814"/>
+<text x="1170" y="507" font-size="20" text-anchor="middle" font-weight="600" fill="white">−1.00</text>
+<circle cx="42" cy="540" r="8" fill="#84911A"/>
+<text x="60" y="546" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Qwen2.5 7B Instruct</text>
+<rect x="304" y="522" width="152" height="36" rx="4" fill="#772814"/>
+<text x="380" y="547" font-size="20" text-anchor="middle" font-weight="600" fill="white">−1.00</text>
+<rect x="462" y="522" width="152" height="36" rx="4" fill="#B84417"/>
+<text x="538" y="547" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.66</text>
+<rect x="620" y="522" width="152" height="36" rx="4" fill="#772814"/>
+<text x="696" y="547" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.91</text>
+<rect x="778" y="522" width="152" height="36" rx="4" fill="#FFAA60"/>
+<text x="854" y="547" font-size="20" text-anchor="middle" font-weight="600" fill="#132C42">−0.50</text>
+<rect x="936" y="522" width="152" height="36" rx="4" fill="#772814"/>
+<text x="1012" y="547" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.80</text>
+<rect x="1094" y="522" width="152" height="36" rx="4" fill="#772814"/>
+<text x="1170" y="547" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.85</text>
+<circle cx="42" cy="580" r="8" fill="#44516B"/>
+<text x="60" y="586" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">SmolLM3 3B</text>
+<rect x="304" y="562" width="152" height="36" rx="4" fill="#B84417"/>
+<text x="380" y="587" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.60</text>
+<rect x="462" y="562" width="152" height="36" rx="4" fill="#772814"/>
+<text x="538" y="587" font-size="20" text-anchor="middle" font-weight="600" fill="white">−1.00</text>
+<rect x="620" y="562" width="152" height="36" rx="4" fill="#772814"/>
+<text x="696" y="587" font-size="20" text-anchor="middle" font-weight="600" fill="white">−1.00</text>
+<rect x="778" y="562" width="152" height="36" rx="4" fill="#772814"/>
+<text x="854" y="587" font-size="20" text-anchor="middle" font-weight="600" fill="white">−1.00</text>
+<rect x="936" y="562" width="152" height="36" rx="4" fill="#772814"/>
+<text x="1012" y="587" font-size="20" text-anchor="middle" font-weight="600" fill="white">−0.85</text>
+<rect x="1094" y="562" width="152" height="36" rx="4" fill="#772814"/>
+<text x="1170" y="587" font-size="20" text-anchor="middle" font-weight="600" fill="white">−1.00</text>
+</svg>

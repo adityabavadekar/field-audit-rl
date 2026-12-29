@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 from typing import Any
 
 from fieldaudit.world.types import Document
@@ -27,7 +28,8 @@ class DocumentStore:
         self._queries_used = 0
         self._docs: dict[str, Document] = {d.doc_id: d for d in documents}
 
-        self._conn = sqlite3.connect(":memory:")
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(":memory:", check_same_thread=False)
         self._conn.execute(
             "CREATE VIRTUAL TABLE docs_fts USING fts5("
             "doc_id UNINDEXED, category, title, room_hint, body, "
@@ -51,7 +53,8 @@ class DocumentStore:
         return max(0, self._max_queries - self._queries_used)
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            self._conn.close()
 
     def search_docs(self, query: str, limit: int = 3) -> dict[str, Any]:
         """Search documents with BM25 ranking, returning clipped excerpts to mirror noisy logs."""
@@ -71,23 +74,23 @@ class DocumentStore:
                 "query": query,
                 "queries_remaining": self.queries_remaining,
                 "hits": [],
+                "message": "No matches. Use complete keywords or longer prefixes.",
             }
 
         clamped_limit = max(1, min(int(limit), 10))
-        cur = self._conn.execute(
-            "SELECT doc_id, category, title, room_hint, "
-            "snippet(docs_fts, 4, '[', ']', '...', 16), bm25(docs_fts) AS score "
-            "FROM docs_fts WHERE docs_fts MATCH ? "
-            "ORDER BY score ASC, doc_id ASC LIMIT ?",
-            (fts_query, clamped_limit),
-        )
+        with self._lock:
+            cur = self._conn.execute(
+                "SELECT doc_id, category, title, room_hint, "
+                "snippet(docs_fts, 4, '[', ']', '...', 16), bm25(docs_fts) AS score "
+                "FROM docs_fts WHERE docs_fts MATCH ? "
+                "ORDER BY score ASC, doc_id ASC LIMIT ?",
+                (fts_query, clamped_limit),
+            )
+            rows = cur.fetchall()
         hits = []
-        for row in cur.fetchall():
+        for row in rows:
             doc = self._docs[row[0]]
             snip = str(row[4])
-            omitted = max(0, len(doc.body.encode("utf-8")) - len(snip.encode("utf-8")))
-            if omitted > 24:
-                snip = f"{snip} [TRUNCATED {omitted}B]"
             hits.append(
                 {
                     "doc_id": row[0],
@@ -99,12 +102,15 @@ class DocumentStore:
                     "bm25": round(float(row[5]), 4),
                 }
             )
-        return {
+        out: dict[str, Any] = {
             "ok": True,
             "query": query,
             "queries_remaining": self.queries_remaining,
             "hits": hits,
         }
+        if not hits:
+            out["message"] = "No matches. Use complete keywords or longer prefixes."
+        return out
 
     def read_doc(self, doc_id: str) -> dict[str, Any]:
         """Read full document body, timestamp, and author role by ID."""

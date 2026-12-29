@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 424" width="1280" height="424" font-family="Inter, Arial, sans-serif" role="img"><title>Qwen3-4B-Instruct policies ranked by mean reward on six held-out grid episodes</title><rect width="1280" height="424" fill="white"/>
+<text x="25" y="39" fill="#172A40" font-size="28" font-weight="700" text-anchor="start" style="font-variant-numeric:tabular-nums">Qwen3-4B-Instruct</text>
+<text x="1255" y="38" fill="#53677E" font-size="19" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">Six held-out grid episodes per policy</text>
+<rect x="25" y="56" width="1230" height="2" fill="#172A40"/>
+<text x="25" y="94" fill="#172A40" font-size="20" font-weight="650" text-anchor="start" style="font-variant-numeric:tabular-nums">Policy</text>
+<text x="492" y="94" fill="#172A40" font-size="20" font-weight="650" text-anchor="middle" style="font-variant-numeric:tabular-nums">Mean reward</text>
+<text x="859" y="94" fill="#172A40" font-size="20" font-weight="650" text-anchor="middle" style="font-variant-numeric:tabular-nums">Gain vs. base</text>
+<text x="1030" y="94" fill="#172A40" font-size="20" font-weight="650" text-anchor="middle" style="font-variant-numeric:tabular-nums">Exact passes</text>
+<text x="1194" y="94" fill="#172A40" font-size="20" font-weight="650" text-anchor="middle" style="font-variant-numeric:tabular-nums">Mitigated</text>
+<rect x="18" y="116" width="1244" height="46" fill="#EDF4FF"/>
+<text x="25" y="146" fill="#1754BE" font-size="20" font-weight="700" text-anchor="start" style="font-variant-numeric:tabular-nums">GRPO run 2, step 5</text>
+<rect x="560" y="131" width="39.104" height="16" fill="#1754BE"/>
+<text x="766" y="146" fill="#1754BE" font-size="21" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">+0.0832</text>
+<text x="859" y="146" fill="#53677E" font-size="20" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">+0.670</text>
+<text x="1030" y="146" fill="#007469" font-size="21" font-weight="650" text-anchor="middle" style="font-variant-numeric:tabular-nums">1/6</text>
+<text x="1194" y="146" fill="#172A40" font-size="21" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">3/6</text>
+<text x="25" y="192" fill="#1754BE" font-size="20" font-weight="550" text-anchor="start" style="font-variant-numeric:tabular-nums">GRPO run 2, selected</text>
+<rect x="560" y="177" width="21.996000000000002" height="16" fill="#1754BE"/>
+<text x="766" y="192" fill="#1754BE" font-size="21" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">+0.0468</text>
+<text x="859" y="192" fill="#53677E" font-size="20" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">+0.633</text>
+<text x="1030" y="192" fill="#007469" font-size="21" font-weight="650" text-anchor="middle" style="font-variant-numeric:tabular-nums">1/6</text>
+<text x="1194" y="192" fill="#172A40" font-size="21" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">3/6</text>
+<rect x="18" y="208" width="1244" height="46" fill="#F6F8FA"/>
+<text x="25" y="238" fill="#1754BE" font-size="20" font-weight="550" text-anchor="start" style="font-variant-numeric:tabular-nums">GRPO run 2, step 10</text>
+<rect x="537.44" y="223" width="22.56" height="16" fill="#8498AD"/>
+<text x="766" y="238" fill="#172A40" font-size="21" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.0480</text>
+<text x="859" y="238" fill="#53677E" font-size="20" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">+0.538</text>
+<text x="1030" y="238" fill="#172A40" font-size="21" font-weight="650" text-anchor="middle" style="font-variant-numeric:tabular-nums">0/6</text>
+<text x="1194" y="238" fill="#172A40" font-size="21" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">2/6</text>
+<text x="25" y="284" fill="#007469" font-size="20" font-weight="550" text-anchor="start" style="font-variant-numeric:tabular-nums">SFT v5</text>
+<rect x="444.051" y="269" width="115.949" height="16" fill="#8498AD"/>
+<text x="766" y="284" fill="#172A40" font-size="21" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.2467</text>
+<text x="859" y="284" fill="#53677E" font-size="20" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">+0.340</text>
+<text x="1030" y="284" fill="#172A40" font-size="21" font-weight="650" text-anchor="middle" style="font-variant-numeric:tabular-nums">0/6</text>
+<text x="1194" y="284" fill="#172A40" font-size="21" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">2/6</text>
+<rect x="18" y="300" width="1244" height="46" fill="#F6F8FA"/>
+<text x="25" y="330" fill="#1754BE" font-size="20" font-weight="550" text-anchor="start" style="font-variant-numeric:tabular-nums">GRPO run 1, step 5</text>
+<rect x="412.937" y="315" width="147.06300000000002" height="16" fill="#8498AD"/>
+<text x="766" y="330" fill="#172A40" font-size="21" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.3129</text>
+<text x="859" y="330" fill="#53677E" font-size="20" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">+0.274</text>
+<text x="1030" y="330" fill="#172A40" font-size="21" font-weight="650" text-anchor="middle" style="font-variant-numeric:tabular-nums">0/6</text>
+<text x="1194" y="330" fill="#172A40" font-size="21" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">1/6</text>
+<text x="25" y="376" fill="#53677E" font-size="20" font-weight="550" text-anchor="start" style="font-variant-numeric:tabular-nums">Base model</text>
+<rect x="284.34499999999997" y="361" width="275.65500000000003" height="16" fill="#8498AD"/>
+<text x="766" y="376" fill="#172A40" font-size="21" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.5865</text>
+<text x="859" y="376" fill="#53677E" font-size="18" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">Baseline</text>
+<text x="1030" y="376" fill="#172A40" font-size="21" font-weight="650" text-anchor="middle" style="font-variant-numeric:tabular-nums">0/6</text>
+<text x="1194" y="376" fill="#172A40" font-size="21" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">0/6</text>
+<rect x="278" y="116" width="1" height="274" fill="#D2DCE6"/>
+<text x="278" y="413" fill="#53677E" font-size="17" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.6</text>
+<rect x="372" y="116" width="1" height="274" fill="#D2DCE6"/>
+<text x="372" y="413" fill="#53677E" font-size="17" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.4</text>
+<rect x="466" y="116" width="1" height="274" fill="#D2DCE6"/>
+<text x="466" y="413" fill="#53677E" font-size="17" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.2</text>
+<rect x="560" y="116" width="1.6" height="274" fill="#53677E"/>
+<text x="560" y="413" fill="#53677E" font-size="17" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">0</text>
+<rect x="654" y="116" width="1" height="274" fill="#D2DCE6"/>
+<text x="654" y="413" fill="#53677E" font-size="17" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">+0.2</text>
+<rect x="18" y="115" width="1244" height="1" fill="#CAD5E1"/>
+</svg>

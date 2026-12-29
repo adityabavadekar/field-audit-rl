@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="373" viewBox="0 0 1360 373" font-family="Inter, Arial, sans-serif" role="img"><title>SFT validation loss and GRPO mean reward</title><rect width="1360" height="373" fill="white"/>
+<text x="34" y="39" font-size="24" fill="#182637" font-weight="650" text-anchor="start">(a) Supervised fine-tuning</text>
+<text transform="translate(30 185) rotate(-90)" text-anchor="middle" font-size="19" fill="#485B70">Validation loss</text>
+<path d="M106 292.0L648 292.0" stroke="#D7E0E9" stroke-width="1.3"/>
+<text x="94" y="298.0" font-size="17" fill="#485B70" font-weight="450" text-anchor="end">0.0</text>
+<path d="M106 238.5L648 238.5" stroke="#D7E0E9" stroke-width="1.3"/>
+<text x="94" y="244.5" font-size="17" fill="#485B70" font-weight="450" text-anchor="end">0.5</text>
+<path d="M106 185.0L648 185.0" stroke="#D7E0E9" stroke-width="1.3"/>
+<text x="94" y="191.0" font-size="17" fill="#485B70" font-weight="450" text-anchor="end">1.0</text>
+<path d="M106 131.5L648 131.5" stroke="#D7E0E9" stroke-width="1.3"/>
+<text x="94" y="137.5" font-size="17" fill="#485B70" font-weight="450" text-anchor="end">1.5</text>
+<path d="M106 78.0L648 78.0" stroke="#D7E0E9" stroke-width="1.3"/>
+<text x="94" y="84.0" font-size="17" fill="#485B70" font-weight="450" text-anchor="end">2.0</text>
+<path d="M106 78L106 292" stroke="#9DAFC1" stroke-width="1.3"/>
+<text x="118.0" y="319" font-size="17" fill="#485B70" font-weight="450" text-anchor="middle">0</text>
+<text x="221.60000000000002" y="319" font-size="17" fill="#485B70" font-weight="450" text-anchor="middle">20</text>
+<text x="325.20000000000005" y="319" font-size="17" fill="#485B70" font-weight="450" text-anchor="middle">40</text>
+<text x="428.8" y="319" font-size="17" fill="#485B70" font-weight="450" text-anchor="middle">60</text>
+<text x="532.4000000000001" y="319" font-size="17" fill="#485B70" font-weight="450" text-anchor="middle">80</text>
+<text x="636.0" y="319" font-size="17" fill="#485B70" font-weight="450" text-anchor="middle">100</text>
+<text x="377" y="352" font-size="19" fill="#485B70" font-weight="500" text-anchor="middle">Optimizer step</text>
+<polyline points="435.00,32.00 467.00,32.00" stroke="#225BD0" stroke-width="3"  fill="none"/>
+<circle cx="435.00" cy="32.00" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<circle cx="467.00" cy="32.00" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<text x="479" y="39" font-size="18" fill="#182637" font-weight="500" text-anchor="start">v4</text>
+<polyline points="118.00,115.78 195.70,225.59 273.40,240.78 330.38,247.57 351.10,249.24 428.80,253.32 506.50,254.43 542.76,254.48" stroke="#225BD0" stroke-width="3"  fill="none"/>
+<circle cx="118.00" cy="115.78" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<circle cx="195.70" cy="225.59" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<circle cx="273.40" cy="240.78" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<circle cx="330.38" cy="247.57" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<circle cx="351.10" cy="249.24" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<circle cx="428.80" cy="253.32" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<circle cx="506.50" cy="254.43" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<circle cx="542.76" cy="254.48" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<polyline points="545.00,32.00 577.00,32.00" stroke="#A02D74" stroke-width="3" stroke-dasharray="8 5" fill="none"/>
+<circle cx="545.00" cy="32.00" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="577.00" cy="32.00" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<text x="589" y="39" font-size="18" fill="#182637" font-weight="500" text-anchor="start">v5</text>
+<polyline points="118.00,81.33 195.70,221.58 273.40,247.13 351.10,263.73 377.00,267.22 428.80,273.32 506.50,277.72 584.20,279.11 636.00,279.22" stroke="#A02D74" stroke-width="3" stroke-dasharray="8 5" fill="none"/>
+<circle cx="118.00" cy="81.33" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="195.70" cy="221.58" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="273.40" cy="247.13" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="351.10" cy="263.73" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="377.00" cy="267.22" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="428.80" cy="273.32" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="506.50" cy="277.72" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="584.20" cy="279.11" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="636.00" cy="279.22" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<text x="707" y="39" font-size="24" fill="#182637" font-weight="650" text-anchor="start">(b) GRPO training</text>
+<text transform="translate(703 185) rotate(-90)" text-anchor="middle" font-size="19" fill="#485B70">Mean reward</text>
+<path d="M779 292.0L1321 292.0" stroke="#D7E0E9" stroke-width="1.3"/>
+<text x="767" y="298.0" font-size="17" fill="#485B70" font-weight="450" text-anchor="end">−0.6</text>
+<path d="M779 220.66666666666669L1321 220.66666666666669" stroke="#D7E0E9" stroke-width="1.3"/>
+<text x="767" y="226.66666666666669" font-size="17" fill="#485B70" font-weight="450" text-anchor="end">−0.4</text>
+<path d="M779 149.33333333333334L1321 149.33333333333334" stroke="#D7E0E9" stroke-width="1.3"/>
+<text x="767" y="155.33333333333334" font-size="17" fill="#485B70" font-weight="450" text-anchor="end">−0.2</text>
+<path d="M779 78.0L1321 78.0" stroke="#D7E0E9" stroke-width="1.3"/>
+<text x="767" y="84.0" font-size="17" fill="#485B70" font-weight="450" text-anchor="end">0.0</text>
+<path d="M779 78L779 292" stroke="#9DAFC1" stroke-width="1.3"/>
+<text x="791.0" y="319" font-size="17" fill="#485B70" font-weight="450" text-anchor="middle">1</text>
+<text x="848.5555555555555" y="319" font-size="17" fill="#485B70" font-weight="450" text-anchor="middle">2</text>
+<text x="906.1111111111111" y="319" font-size="17" fill="#485B70" font-weight="450" text-anchor="middle">3</text>
+<text x="963.6666666666666" y="319" font-size="17" fill="#485B70" font-weight="450" text-anchor="middle">4</text>
+<text x="1021.2222222222222" y="319" font-size="17" fill="#485B70" font-weight="450" text-anchor="middle">5</text>
+<text x="1078.7777777777778" y="319" font-size="17" fill="#485B70" font-weight="450" text-anchor="middle">6</text>
+<text x="1136.3333333333333" y="319" font-size="17" fill="#485B70" font-weight="450" text-anchor="middle">7</text>
+<text x="1193.888888888889" y="319" font-size="17" fill="#485B70" font-weight="450" text-anchor="middle">8</text>
+<text x="1251.4444444444443" y="319" font-size="17" fill="#485B70" font-weight="450" text-anchor="middle">9</text>
+<text x="1309.0" y="319" font-size="17" fill="#485B70" font-weight="450" text-anchor="middle">10</text>
+<text x="1050" y="352" font-size="19" fill="#485B70" font-weight="500" text-anchor="middle">GRPO step</text>
+<polyline points="1108.00,32.00 1140.00,32.00" stroke="#225BD0" stroke-width="3"  fill="none"/>
+<circle cx="1108.00" cy="32.00" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<circle cx="1140.00" cy="32.00" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<text x="1152" y="39" font-size="18" fill="#182637" font-weight="500" text-anchor="start">Run 1</text>
+<polyline points="791.00,117.16 848.56,199.09 906.11,131.93 963.67,209.86 1021.22,172.91 1078.78,201.16 1136.33,162.10" stroke="#225BD0" stroke-width="3"  fill="none"/>
+<circle cx="791.00" cy="117.16" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<circle cx="848.56" cy="199.09" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<circle cx="906.11" cy="131.93" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<circle cx="963.67" cy="209.86" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<circle cx="1021.22" cy="172.91" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<circle cx="1078.78" cy="201.16" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<circle cx="1136.33" cy="162.10" r="6" stroke="white" stroke-width="1.6" fill="#225BD0"/>
+<polyline points="1218.00,32.00 1250.00,32.00" stroke="#A02D74" stroke-width="3" stroke-dasharray="8 5" fill="none"/>
+<circle cx="1218.00" cy="32.00" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="1250.00" cy="32.00" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<text x="1262" y="39" font-size="18" fill="#182637" font-weight="500" text-anchor="start">Run 2</text>
+<polyline points="791.00,242.17 848.56,216.46 906.11,168.63 963.67,263.79 1021.22,202.05 1078.78,195.56 1136.33,132.21 1193.89,178.26 1251.44,193.10 1309.00,117.77" stroke="#A02D74" stroke-width="3" stroke-dasharray="8 5" fill="none"/>
+<circle cx="791.00" cy="242.17" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="848.56" cy="216.46" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="906.11" cy="168.63" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="963.67" cy="263.79" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="1021.22" cy="202.05" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="1078.78" cy="195.56" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="1136.33" cy="132.21" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="1193.89" cy="178.26" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="1251.44" cy="193.10" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<circle cx="1309.00" cy="117.77" r="6" stroke="white" stroke-width="1.6" fill="#A02D74"/>
+<text x="161.0" y="108.8" text-anchor="middle" font-size="16" font-weight="600" fill="#225BD0" stroke="white" stroke-width="3" paint-order="stroke">1.65</text>
+<text x="205.7" y="212.6" text-anchor="middle" font-size="16" font-weight="600" fill="#225BD0" stroke="white" stroke-width="3" paint-order="stroke">0.62</text>
+<text x="273.4" y="228.8" text-anchor="middle" font-size="16" font-weight="600" fill="#225BD0" stroke="white" stroke-width="3" paint-order="stroke">0.48</text>
+<text x="318.4" y="235.6" text-anchor="middle" font-size="16" font-weight="600" fill="#225BD0" stroke="white" stroke-width="3" paint-order="stroke">0.42</text>
+<text x="363.1" y="237.2" text-anchor="middle" font-size="16" font-weight="600" fill="#225BD0" stroke="white" stroke-width="3" paint-order="stroke">0.40</text>
+<text x="428.8" y="241.3" text-anchor="middle" font-size="16" font-weight="600" fill="#225BD0" stroke="white" stroke-width="3" paint-order="stroke">0.36</text>
+<text x="500.5" y="242.4" text-anchor="middle" font-size="16" font-weight="600" fill="#225BD0" stroke="white" stroke-width="3" paint-order="stroke">0.35</text>
+<text x="549.8" y="242.5" text-anchor="middle" font-size="16" font-weight="600" fill="#225BD0" stroke="white" stroke-width="3" paint-order="stroke">0.35</text>
+<text x="145.0" y="84.3" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">1.97</text>
+<text x="189.7" y="248.6" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">0.66</text>
+<text x="267.4" y="272.1" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">0.42</text>
+<text x="341.1" y="286.7" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">0.26</text>
+<text x="387.0" y="290.2" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">0.23</text>
+<text x="428.8" y="296.3" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">0.17</text>
+<text x="506.5" y="300.7" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">0.13</text>
+<text x="584.2" y="302.1" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">0.12</text>
+<text x="636.0" y="302.2" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">0.12</text>
+<text x="791.0" y="104.2" text-anchor="middle" font-size="16" font-weight="600" fill="#225BD0" stroke="white" stroke-width="3" paint-order="stroke">−0.11</text>
+<text x="848.6" y="186.1" text-anchor="middle" font-size="16" font-weight="600" fill="#225BD0" stroke="white" stroke-width="3" paint-order="stroke">−0.34</text>
+<text x="906.1" y="118.9" text-anchor="middle" font-size="16" font-weight="600" fill="#225BD0" stroke="white" stroke-width="3" paint-order="stroke">−0.15</text>
+<text x="963.7" y="196.9" text-anchor="middle" font-size="16" font-weight="600" fill="#225BD0" stroke="white" stroke-width="3" paint-order="stroke">−0.37</text>
+<text x="1021.2" y="159.9" text-anchor="middle" font-size="16" font-weight="600" fill="#225BD0" stroke="white" stroke-width="3" paint-order="stroke">−0.27</text>
+<text x="1078.8" y="225.2" text-anchor="middle" font-size="16" font-weight="600" fill="#225BD0" stroke="white" stroke-width="3" paint-order="stroke">−0.35</text>
+<text x="1136.3" y="186.1" text-anchor="middle" font-size="16" font-weight="600" fill="#225BD0" stroke="white" stroke-width="3" paint-order="stroke">−0.24</text>
+<text x="791.0" y="266.2" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">−0.46</text>
+<text x="848.6" y="240.5" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">−0.39</text>
+<text x="906.1" y="192.6" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">−0.25</text>
+<text x="963.7" y="287.8" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">−0.52</text>
+<text x="1021.2" y="226.1" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">−0.35</text>
+<text x="1078.8" y="182.6" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">−0.33</text>
+<text x="1136.3" y="119.2" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">−0.15</text>
+<text x="1193.9" y="165.3" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">−0.28</text>
+<text x="1251.4" y="217.1" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">−0.32</text>
+<text x="1309.0" y="104.8" text-anchor="middle" font-size="16" font-weight="600" fill="#A02D74" stroke="white" stroke-width="3" paint-order="stroke">−0.11</text>
+</svg>

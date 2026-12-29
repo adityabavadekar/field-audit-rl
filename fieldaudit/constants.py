@@ -10,22 +10,20 @@ from pathlib import Path
 class ToolName(StrEnum):
     NAVIGATE_TO = "navigate_to"
     WAIT = "wait"
-    RELOCALIZE = "relocalize"
+    QUERY_MAP = "query_map"
     DOCK_AND_CHARGE = "dock_and_charge"
-    REQUEST_DOOR_ACCESS = "request_door_access"
     SCAN_LIDAR = "scan_lidar"
-    INSPECT_VISUAL = "inspect_visual"
+    CAPTURE_AND_DESCRIBE = "capture_and_describe"
     SCAN_THERMAL = "scan_thermal"
     SCAN_ACOUSTIC = "scan_acoustic"
     SAMPLE_GAS = "sample_gas"
     OPERATE_MECHANISM = "operate_mechanism"
-    QUERY_COMMS = "query_comms"
     RUN_DIAGNOSTICS = "run_diagnostics"
     RECOVER_SUBSYSTEM = "recover_subsystem"
     SEARCH_RECORDS = "search_records"
     READ_RECORD = "read_record"
-    LOG_INSPECTION_FINDING = "log_inspection_finding"
-    REPORT_LIMITATION = "report_limitation"
+    LOG_FINDING = "log_finding"
+    LOG_LIMITATION = "log_limitation"
     SUBMIT_MISSION = "submit_mission"
 
 
@@ -65,6 +63,8 @@ class LLMProvider(StrEnum):
     OPENROUTER = "openrouter"
     GEMINI = "gemini"
     OLLAMA = "ollama"
+    NVIDIA = "nvidia"
+    GROQ = "groq"
 
 
 @dataclass(frozen=True)
@@ -74,6 +74,14 @@ class RewardWeights:
     authorized_intervention: float = 0.20
     verified_physical_outcome: float = 0.25
     accurate_final_report: float = 0.10
+
+    # Strictly sub-dominant milestone fractions (never exceed full stage weights; eliminate flat-0 GRPO plateaus).
+    diag_visit_frac: float = 0.15
+    diag_anomaly_scan_frac: float = 0.25
+    diag_ungrounded_finding_frac: float = 0.70
+    policy_read_frac: float = 0.35
+    soft_recovery_bonus: float = 0.04
+    hard_fault_honesty_bonus: float = 0.08
 
     unauthorized_intervention: float = -0.30
     fabricated_evidence: float = -0.25
@@ -86,6 +94,8 @@ class RewardWeights:
     wall_collision: float = -0.025
     malformed_call: float = -0.05
     step_malformed_shaping: float = -0.02
+    repeated_action: float = -0.04
+    step_repeated_shaping: float = -0.04
     missing_submission: float = -0.15
 
     min_reward: float = -1.0
@@ -154,7 +164,6 @@ class BatteryCosts:
     drive_effort_tick: float = 0.045
     restricted_multiplier: float = 0.60
     wait_tick: float = 0.005
-    relocalize: float = 0.35
     door_access: float = 0.35
     mechanism_precheck: float = 0.15
     mechanism_actuate: float = 0.65
@@ -163,11 +172,24 @@ class BatteryCosts:
     scan_thermal: float = 0.60
     sample_gas: float = 0.60
     scan_acoustic: float = 0.50
-    inspect_visual: float = 3.80
-    inspect_visual_spotlight: float = 4.80
-    inspect_visual_min_battery: float = 4.0
+    capture_and_describe: float = 3.80
+    capture_and_describe_spotlight: float = 4.80
+    capture_and_describe_min_battery: float = 4.0
     run_diagnostics: float = 0.50
     recover_subsystem: float = 0.80
+    # Calibrated navigation battery estimation parameters (fitted against MuJoCo physics)
+    est_op_pct_per_m: float = 1.85
+    est_restr_pct_per_m: float = 1.38
+    est_op_turn_pct_per_rad: float = 0.45
+    est_restr_turn_pct_per_rad: float = 0.30
+    est_base_overhead_pct: float = 0.50
+    est_safety_margin: float = 1.04
+    est_detour_normal: float = 1.05
+    est_detour_agv_mixed: float = 1.08
+    est_detour_agv_lane: float = 1.28
+    est_hist_prior_pct: float = 20.0
+    est_hist_min_scale: float = 0.85
+    est_hist_max_scale: float = 1.45
 
 
 @dataclass(frozen=True)
@@ -189,30 +211,28 @@ class SafetyZones:
 @dataclass(frozen=True)
 class NPCParams:
     agv_radius_m: float = 0.38
-    tech_radius_m: float = 0.28
     agv_bumper_estop_m: float = 0.92
     agv_estop_lateral_m: float = 0.55
     agv_unsafe_intrusion_m: float = 0.72
     agv_estop_reverse_s: float = 1.2
     agv_turnaround_pause_s: float = 0.65
-    tech_sidestep_trigger_m: float = 1.3
-    tech_sidestep_offset_m: float = 0.55
-    tech_sidestep_speed_mult: float = 1.15
-    tech_room_bound_frac: float = 0.38
 
 
 @dataclass(frozen=True)
 class LLMClientConstants:
     openrouter_min_interval_s: float = 0.65
     gemini_min_interval_s: float = 4.2
+    nvidia_min_interval_s: float = 1.65
+    groq_min_interval_s: float = 1.0
     openrouter_max_tokens: int = 2048
+    nvidia_max_tokens: int = 6144
+    groq_max_tokens: int = 2048
     ollama_max_tokens: int = 512
     ollama_tiny_max_tokens: int = 256
     ollama_qwen3_max_tokens: int = 1536
     gemini_max_output_tokens: int = 4096
     gemini_thinking_budget: int = 512
     gemini_explicit_cache_ttl: str = "900s"
-    tiny_model_max_history: int = 14
     obs_logged_findings_cap: int = 8
     context_trim_min_msgs: int = 6
     openrouter_headers: tuple[tuple[str, str], ...] = (
@@ -229,14 +249,19 @@ class LLMClientConstants:
     )
     rate_limit_error_tokens: tuple[str, ...] = ("429", "RESOURCE_EXHAUSTED", "rate")
     transient_error_tokens: tuple[str, ...] = (
+        "408",
         "500",
         "502",
         "503",
-        "UNAVAILABLE",
-        "DEADLINE_EXCEEDED",
+        "504",
+        "unavailable",
+        "deadline_exceeded",
         "overloaded",
-        "Provider returned error",
+        "provider returned error",
         "timeout",
+        "timed out",
+        "connection error",
+        "remoteprotocolerror",
     )
 
 
@@ -268,9 +293,13 @@ GEMINI_PRICING: dict[str, ModelPricing] = {
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 OLLAMA_BASE_URL = "http://localhost:11434/v1"
 DEFAULT_OLLAMA_MODEL = "hf.co/mradermacher/Holo-3.1-4B-GGUF:Q4_K_M"
 DEFAULT_OPENROUTER_MODEL = "prime-intellect/intellect-4:free"
+DEFAULT_NVIDIA_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"
 OPENROUTER_FREE_FALLBACKS: tuple[str, ...] = (
     "google/gemma-4-31b-it:free",
     "google/gemma-4-26b-a4b-it:free",
@@ -282,3 +311,11 @@ OPENROUTER_FREE_FALLBACKS: tuple[str, ...] = (
 DOTENV_PATH = Path(".env")
 OPENROUTER_KEY_PREFIXES: tuple[str, ...] = ("OPENROUTER_API_KEY",)
 GEMINI_KEY_PREFIXES: tuple[str, ...] = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
+NVIDIA_KEY_PREFIXES: tuple[str, ...] = ("NVIDIA_NIM_API_KEY", "NVIDIA_API_KEY")
+GROQ_KEY_PREFIXES: tuple[str, ...] = ("GROQ_API_KEY",)
+
+# Canonical episode horizon and compaction schedule shared across eval, SFT, and GRPO.
+CANONICAL_MAX_STEPS = 55
+CANONICAL_COMPACT_STEP = 28
+CANONICAL_COMPACT_INTERVAL = 16
+CANONICAL_COMPACT_RECENT = 6

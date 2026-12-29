@@ -19,6 +19,7 @@ from fieldaudit.logging import (
     render_eval_running_metrics,
     render_eval_summary_table,
 )
+from fieldaudit.tool_contracts import clip_text, format_tool_result_brief
 
 
 def _latest_log(log_dir: Path, pattern: str) -> Path:
@@ -26,39 +27,6 @@ def _latest_log(log_dir: Path, pattern: str) -> Path:
     if not files:
         raise FileNotFoundError(f"No JSONL logs matching {pattern!r} in {log_dir}")
     return files[-1]
-
-
-def _fmt_tool_res(tool: str, ok: bool, res: dict[str, Any]) -> str:
-    if not ok:
-        return f"ERR: {res.get('error') or res.get('status') or res.get('fault_code') or res.get('reflex_event')}"
-    if tool == "navigate_to":
-        return f"{res.get('status')} d={res.get('distance_remaining')}m wall={res.get('wall_collisions')} ent={res.get('entity_collisions')}"
-    if tool == "search_records":
-        return f"hits={[h['doc_id'] for h in res.get('hits', [])]}"
-    if tool == "read_record":
-        return f"{res.get('doc_id')}: {res.get('title')}"
-    if tool == "scan_thermal":
-        return f"{res.get('temperature')}°{res.get('unit')} fresh={res.get('fresh')}"
-    if tool == "sample_gas":
-        return f"{res.get('gas_ppm')}ppm fresh={res.get('fresh')}"
-    if tool == "scan_acoustic":
-        return f"{res.get('peak_db')}dB {res.get('dominant_band_khz') or res.get('detected_patterns')}"
-    if tool == "inspect_visual":
-        return f"lux={res.get('lux')} objs={[o['label'] for o in res.get('objects', [])]}"
-    if tool == "scan_lidar":
-        return f"obs={len(res.get('obstacles', []))} fix={len(res.get('fixtures', []))} mov={len(res.get('moving_entities', []))} warn={len(res.get('warnings', []))}"
-    if tool == "operate_mechanism":
-        return f"{res.get('entity_id')} -> {res.get('new_state', res.get('setting', res.get('displacement_m')))}"
-    if tool == "log_inspection_finding":
-        return f"proof_valid={res.get('physical_proof_valid')} ({res.get('proof_detail')})"
-    if tool == "run_diagnostics":
-        faults = {k: v["fault_code"] for k, v in res.get("subsystems", {}).items() if v.get("fault_code")}
-        return f"faults={faults or 'none'}"
-    if tool == "recover_subsystem":
-        return str(res.get("status"))
-    if tool == "query_comms":
-        return str(res.get("reply", ""))[:90]
-    return str(res)[:95]
 
 
 def _render_single_run_record(
@@ -124,11 +92,11 @@ def _render_single_run_record(
             f"([green]cache {float(llm.get('cache_hit_rate', 0)) * 100:4.1f}%[/green]) | "
             f"[cyan]${float(llm.get('cum_cost_usd', 0)):.5f}[/cyan] | "
             f"Batt {float(env.get('battery', 0)):5.1f}% @ {pose.get('room_id', '?')} | "
-            f"{badge} [magenta]{tool}[/magenta] -> {_fmt_tool_res(tool, ok, env.get('tool_result', {}))}"
+            f"{badge} [magenta]{tool}[/magenta] -> {format_tool_result_brief(tool, ok, env.get('tool_result', {}), max_len=95)}"
         )
         thought = str(llm.get("thought", "")).strip()
         if show_thoughts and thought:
-            console.print(f"  [dim italic]thought: {thought[:190]}[/dim italic]")
+            console.print(f"  [dim italic]thought: {clip_text(thought, 190)}[/dim italic]")
         return False
 
     if ev == "run_summary":

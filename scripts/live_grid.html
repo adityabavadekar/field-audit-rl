@@ -203,6 +203,10 @@
   .step-card.active .step-card-head,.step-card.active .step-bottom {color:#bdd2e7}
   .step-card.active .step-info span,.step-card.active .result-line {border-color:#35516c}
   .step-card.has-err:not(.active) {box-shadow:inset 3px 0 var(--yellow)}
+  .step-card.has-compaction:not(.active) {box-shadow:inset 3px 0 #f59e0b;border-color:#5a4320}
+  .compact-pill {display:inline-flex;align-items:center;gap:4px;font:600 11px var(--mono);padding:2px 7px;border-radius:4px;background:#2e2412;color:var(--yellow);border:1px solid #63491c}
+  .compact-banner {margin-top:8px;padding:6px 9px;border-radius:6px;background:#241c0f;border:1px solid #5a4320;color:var(--yellow);font:600 12px var(--mono)}
+  .tile .compact-pill {font-size:10px;padding:1px 6px}
   .step-card-head {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:13px;color:#b8c2ca}
   .step-info b {color:var(--text);font-size:14px}
   .step-card.active .step-info b {background:#a3d6ff;color:#09223b;border-radius:4px;padding:2px 7px}
@@ -244,13 +248,11 @@
 </header>
 <section id="summaryPills" class="summary" aria-label="Run summary"></section>
 <div class="tools">
-  <div class="group" id="tiers">
+  <div class="group" id="presetFilters">
     <h2>Episodes</h2>
-    <button data-tier="" aria-pressed="true">All</button>
-    <button data-tier="2" aria-pressed="false">Tier 2</button>
-    <button data-tier="3" aria-pressed="false">Tier 3</button>
   </div>
   <div class="group">
+    <button id="playAllBtn" onclick="togglePlayAll()">▶ Play all</button>
     <button id="compact" aria-pressed="false">▦ &nbsp;Compact</button>
     <button id="camera" aria-expanded="false" aria-controls="camBar">Camera settings ▾</button>
   </div>
@@ -271,7 +273,7 @@
   <label style="margin-left:auto;cursor:pointer;"><input id="syncAll" type="checkbox" checked /> Sync all tiles</label>
 </div>
 
-<div class="empty" id="noMatches" hidden>No episodes in this tier yet.</div>
+<div class="empty" id="noMatches" hidden>No episodes match this preset.</div>
 <div id="grid" class="grid"><div class="empty">Loading evaluation tiles...</div></div>
 
 <!-- Full-Screen Individual Seed Player -->
@@ -322,6 +324,7 @@
         <span id="fsStatusBadge" class="badge"></span>
         <span>Findings <b id="fsFindings"></b></span>
         <span>Collisions <b id="fsHits"></b></span>
+        <span id="fsCompactionsWrap" title="Deterministic context compactions triggered">Compactions <b id="fsCompactions">0</b></span>
         <button id="fsMore" aria-controls="fsMetrics" aria-expanded="false">Metrics ▾</button>
         <label><input id="fsAutoScroll" type="checkbox" checked /> Auto-scroll</label>
       </div>
@@ -419,6 +422,51 @@ async function onSelectLog() {
 let camInFlight = false;
 let camPending = null;
 let wheelHdTimer = null;
+const frameLoaders = {};
+
+function requestFrame(key, fid, imgEl) {
+  if (!imgEl || fid == null) return;
+  const slot = imgEl.id === 'fsImg' ? `fs:${key}` : `tile:${key}`;
+  let st = frameLoaders[slot];
+  if (!st) {
+    st = {inFlight: false, wantedFid: null, loadedFid: null, retryTimer: null, blobUrl: null};
+    frameLoaders[slot] = st;
+  }
+  if (st.loadedFid === fid && imgEl.complete && imgEl.naturalWidth > 0) return;
+  st.wantedFid = fid;
+  if (st.inFlight) return;
+  const pump = async () => {
+    const nextFid = st.wantedFid;
+    if (nextFid == null || (st.loadedFid === nextFid && imgEl.complete && imgEl.naturalWidth > 0)) {
+      st.inFlight = false;
+      return;
+    }
+    st.inFlight = true;
+    const url = `/frame/${encodeURIComponent(key)}.jpg?v=${nextFid}`;
+    try {
+      const res = await fetch(url, {cache: 'no-store'});
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      if (!blob.size) throw new Error('empty frame');
+      const objUrl = URL.createObjectURL(blob);
+      const prevUrl = st.blobUrl;
+      st.blobUrl = objUrl;
+      imgEl.src = objUrl;
+      if (prevUrl) setTimeout(() => URL.revokeObjectURL(prevUrl), 500);
+      st.loadedFid = nextFid;
+      st.inFlight = false;
+      if (st.wantedFid !== nextFid) pump();
+    } catch (_) {
+      st.inFlight = false;
+      if (st.retryTimer) clearTimeout(st.retryTimer);
+      st.retryTimer = setTimeout(() => {
+        st.retryTimer = null;
+        if (st.loadedFid !== st.wantedFid) pump();
+      }, 400);
+    }
+  };
+  pump();
+}
 
 function applyFrameIds(fids) {
   if (!fids) return;
@@ -426,17 +474,8 @@ function applyFrameIds(fids) {
     if (frameVersions[k] !== fid) {
       frameVersions[k] = fid;
       const el = document.getElementById('tile_' + k);
-      if (el) {
-        const img = el.querySelector('.vp-img');
-        if (img) img.src = `/frame/${encodeURIComponent(k)}.jpg?v=${fid}`;
-      }
-      if (activeFsKey === k) {
-        const fsImg = document.getElementById('fsImg');
-        if (fsImg) {
-          fsImg.dataset.v = `${k}_${fid}`;
-          fsImg.src = `/frame/${encodeURIComponent(k)}.jpg?v=${fid}`;
-        }
-      }
+      if (el) requestFrame(k, fid, el.querySelector('.vp-img'));
+      if (activeFsKey === k) requestFrame(k, fid, document.getElementById('fsImg'));
     }
   }
 }
@@ -600,6 +639,19 @@ async function sendControl(action, extra = {}) {
   if (res.ok) applyFrameIds((await res.json()).frame_ids);
   pollFullscreenDetail();
 }
+async function togglePlayAll() {
+  const tiles = Object.values(latestTiles);
+  if (!tiles.length) return;
+  const anyPlaying = tiles.some(t => !t.paused && t.step < (t.total_logged_steps || t.max_steps));
+  const action = anyPlaying ? 'pause' : 'play';
+  try {
+    const res = await fetch('/api/control', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({key: 'all', action}),
+    });
+    if (res.ok) applyFrameIds((await res.json()).frame_ids);
+  } catch (_) {}
+}
 function togglePlay() {
   const t = latestTiles[activeFsKey];
   sendControl(t && t.paused ? 'play' : 'pause');
@@ -609,7 +661,8 @@ function onSpeedChange() { sendControl('speed', {speed: Number(document.getEleme
 function copyAllSteps() {
   if (!fsTileDetail || !fsTileDetail.steps) return;
   const txt = fsTileDetail.steps.map(s =>
-    `Step ${s.step} [${s.tool_ok ? 'OK' : 'WARN'}] @ ${s.room} (Batt ${s.battery}%)\n` +
+    `Step ${s.step} [${s.tool_ok ? 'OK' : 'WARN'}] @ ${s.room} (Batt ${s.battery}%)` +
+    (s.compacted_turns ? ` [COMPACTED ${s.compacted_turns} turns -> ${s.compacted_total} total]` : '') + `\n` +
     `  Thought: ${s.thought || ''}\n  Action:  ${s.action_str}\n  Result:  ${s.result_str}`
   ).join('\n\n');
   copyText(txt);
@@ -656,12 +709,13 @@ function displayModelTime(el, t) {
 }
 
 function renderFullscreen(t, detail) {
-  setTextIfChanged(document.getElementById('fsTitle'), `Tier ${t.tier}  |  Seed ${String(t.seed).padStart(2,'0')}  |  ${t.task_family}`);
+  const fsPrefix = t.preset ? `${t.preset.replaceAll('_', ' ').toUpperCase()}  |  ` : '';
+  setTextIfChanged(document.getElementById('fsTitle'), `${fsPrefix}Seed ${String(t.seed).padStart(2,'0')}  |  ${t.task_family}`);
   setTextIfChanged(document.getElementById('fsSubtitle'), `model=${detail.model}  |  log=${currentLogName}`);
   const img = document.getElementById('fsImg');
   if (img.dataset.v !== `${t.key}_${t.frame_id}`) {
     img.dataset.v = `${t.key}_${t.frame_id}`;
-    img.src = `/frame/${encodeURIComponent(t.key)}.jpg?v=${t.frame_id}`;
+    requestFrame(t.key, t.frame_id, img);
   }
   setTextIfChanged(document.getElementById('fsVpTag'), `Bay ${t.room} | (${t.x.toFixed(2)}, ${t.y.toFixed(2)}) | cam(${t.cam_az}°, ${t.cam_el}°, ${t.cam_dist}m)`);
   const sc = document.getElementById('fsVpScore');
@@ -687,11 +741,18 @@ function renderFullscreen(t, detail) {
 
   setTextIfChanged(document.getElementById('fsFindings'), String(t.findings_logged));
   setTextIfChanged(document.getElementById('fsHits'), String(t.wall_hits + t.ent_hits));
+  const fsCompCount = t.logged_compaction_count || t.compaction_count || 0;
+  const fsCompTotal = t.logged_compacted_total || t.compacted_total || 0;
+  const fsCompEl = document.getElementById('fsCompactions');
+  setTextIfChanged(fsCompEl, fsCompCount ? `${fsCompCount} (${fsCompTotal}t)` : '0');
+  fsCompEl.style.color = fsCompCount ? 'var(--yellow)' : '';
   const statsHtml =
     `<span>Faults <b>${esc(t.tp_str)}</b></span>` +
     `<span>Mitigated <b>${esc(t.mitigated_str)}</b></span>` +
     `<span>Wall hits <b>${t.wall_hits}</b></span>` +
-    `<span>Entity hits <b>${t.ent_hits}</b></span>`;
+    `<span>Entity hits <b>${t.ent_hits}</b></span>` +
+    `<span>Compactions <b>${fsCompCount ? `${fsCompCount} (${fsCompTotal} turns)` : '0'}</b></span>` +
+    `<span>Context msgs <b>${t.context_messages || '—'}</b></span>`;
   setHtmlIfChanged(document.getElementById('fsStatsRow'), statsHtml);
   setHtmlIfChanged(document.getElementById('fsStages'), fmtStageChips(t.stage_scores));
 
@@ -728,36 +789,67 @@ function renderFullscreen(t, detail) {
   if (steps.length < fsRenderedStepCount) {
     for (const oldCard of Array.from(feed.querySelectorAll('[id^="fscard_"]'))) oldCard.remove();
     fsRenderedStepCount = 0;
+    fsLastActiveStep = -1;
   }
-  for (let i = fsRenderedStepCount; i < steps.length; i++) {
+  for (let i = 0; i < steps.length; i++) {
     const s = steps[i];
-    const card = document.createElement('div');
-    card.id = 'fscard_' + s.step;
-    card.className = 'step-card' + (s.tool_ok ? '' : ' has-err');
-    const copyPayload = `Step ${s.step} @ ${s.room} (Batt ${s.battery}%)\nThought: ${s.thought || ''}\nAction: ${s.action_str}\nResult: ${s.result_str}\nRaw Result:\n${s.result_json || ''}`;
-    card.innerHTML = `
-      <div class="step-card-head">
-        <div class="step-info">
-          <b>Step ${String(s.step).padStart(2,'0')}</b>
-          <span>Bay ${esc(s.room)}</span>
-          <span>${Math.round(s.battery)}% battery</span>
+    const cardId = 'fscard_' + s.step;
+    let card = document.getElementById(cardId);
+    const hasRich = Boolean(s.result_json);
+    if (!card) {
+      card = document.createElement('div');
+      card.id = cardId;
+      const isCompact = Number(s.compacted_turns || 0) > 0;
+      card.className = 'step-card' + (s.tool_ok ? '' : ' has-err') + (isCompact ? ' has-compaction' : '');
+      card.dataset.rich = hasRich ? '1' : '0';
+      const copyPayload = `Step ${s.step} @ ${s.room} (Batt ${s.battery}%)` +
+        (isCompact ? ` [COMPACTED ${s.compacted_turns} turns -> ${s.compacted_total} total]` : '') +
+        `\nThought: ${s.thought || ''}\nAction: ${s.action_str}\nResult: ${s.result_str}\nRaw Result:\n${s.result_json || ''}`;
+      const compactBanner = isCompact
+        ? `<div class="compact-banner">⚡ COMPACTED ${s.compacted_turns} turn${s.compacted_turns === 1 ? '' : 's'} → ${s.compacted_total} total compacted${s.context_messages ? ` · ${s.context_messages} msgs` : ''}</div>`
+        : '';
+      const compactDetails = (isCompact && (s.compacted_preview || s.memory_block))
+        ? `<details class="raw-box"><summary>Compacted Context &amp; Memory</summary><pre class="raw-pre">${esc(
+            [s.compacted_preview ? 'Compacted Stubs:\n' + s.compacted_preview : '', s.memory_block || ''].filter(Boolean).join('\n\n')
+          )}</pre></details>`
+        : (s.memory_block
+            ? `<details class="raw-box"><summary>Memory${s.context_messages ? ` (${s.context_messages} msgs)` : ''}</summary><pre class="raw-pre">${esc(s.memory_block)}</pre></details>`
+            : '');
+      card.innerHTML = `
+        <div class="step-card-head">
+          <div class="step-info">
+            <b>Step ${String(s.step).padStart(2,'0')}</b>
+            <span>Bay ${esc(s.room)}</span>
+            <span>${Math.round(s.battery)}% battery</span>
+            ${isCompact ? `<span class="compact-pill" style="border-left:1px solid #63491c;padding-left:7px;">COMPACTED ${s.compacted_turns}t</span>` : ''}
+          </div>
+          <span class="step-buttons">
+            <button class="copy-btn" onclick="sendControl('seek',{step:${s.step}})">Jump Here</button>
+            <button class="copy-btn" data-copy="1">Copy</button>
+          </span>
         </div>
-        <span class="step-buttons">
-          <button class="copy-btn" onclick="sendControl('seek',{step:${s.step}})">Jump Here</button>
-          <button class="copy-btn" data-copy="1">Copy</button>
-        </span>
-      </div>
-      ${s.thought ? `<div class="thought">${esc(s.thought)}</div>` : ''}
-      <div class="action-line"><span class="${s.tool_ok ? 'ok' : 'warn'}">[${s.tool_ok ? 'OK' : 'WARN'}]</span> ${formatAction(s)}</div>
-      <div class="result-line ${s.error ? 'err' : ''}">${esc(s.result_str)}</div>
-      <div class="step-bottom">
-        ${s.result_json ? `<details class="raw-box"><summary>Result JSON</summary><pre class="raw-pre">${esc(s.result_json)}</pre></details>` : ''}
-        <span>${(Number(s.latency_ms||0)/1000).toFixed(1)} s · ${Number(s.prompt_tokens||0).toLocaleString()} tokens</span>
-      </div>
-    `;
-    card.querySelector('[data-copy="1"]').onclick = e => { e.stopPropagation(); copyText(copyPayload, e.target); };
-    feed.appendChild(card);
-    fsRenderedStepCount = i + 1;
+        ${compactBanner}
+        ${s.thought ? `<div class="thought">${esc(s.thought)}</div>` : ''}
+        <div class="action-line"><span class="${s.tool_ok ? 'ok' : 'warn'}">[${s.tool_ok ? 'OK' : 'WARN'}]</span> ${formatAction(s)}</div>
+        <div class="result-line ${s.error ? 'err' : ''}">${esc(s.result_str)}</div>
+        <div class="step-bottom">
+          ${s.result_json ? `<details class="raw-box"><summary>Result JSON</summary><pre class="raw-pre">${esc(s.result_json)}</pre></details>` : ''}
+          ${compactDetails}
+          <span>${(Number(s.latency_ms||0)/1000).toFixed(1)} s · ${Number(s.prompt_tokens||0).toLocaleString()} tokens${s.context_messages ? ` · ${s.context_messages} msgs` : ''}</span>
+        </div>
+      `;
+      card.querySelector('[data-copy="1"]').onclick = e => { e.stopPropagation(); copyText(copyPayload, e.target); };
+      feed.appendChild(card);
+    } else if (hasRich && card.dataset.rich !== '1' && !hasSelectionInside(card)) {
+      card.dataset.rich = '1';
+      const resEl = card.querySelector('.result-line');
+      if (resEl) resEl.textContent = s.result_str;
+      const bottom = card.querySelector('.step-bottom');
+      if (bottom && !Array.from(bottom.querySelectorAll('details.raw-box > summary')).some(el => el.textContent === 'Result JSON')) {
+        bottom.insertAdjacentHTML('afterbegin', `<details class="raw-box"><summary>Result JSON</summary><pre class="raw-pre">${esc(s.result_json)}</pre></details>`);
+      }
+    }
+    fsRenderedStepCount = Math.max(fsRenderedStepCount, i + 1);
   }
   if (fsLastActiveStep !== t.step) {
     const prev = document.getElementById('fscard_' + fsLastActiveStep);
@@ -768,8 +860,10 @@ function renderFullscreen(t, detail) {
       if (document.getElementById('fsAutoScroll').checked && !hasSelectionInside(feed)) {
         cur.scrollIntoView({block: 'nearest', behavior: 'smooth'});
       }
+      fsLastActiveStep = t.step;
+    } else if (t.step === 0) {
+      fsLastActiveStep = 0;
     }
-    fsLastActiveStep = t.step;
   }
 }
 
@@ -810,6 +904,7 @@ function ensureTileCard(grid, t) {
           <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-label="Bay"><path d="M10 18S4 12 4 8a6 6 0 1112 0c0 4-6 10-6 10Z"/><circle cx="10" cy="8" r="2"/></svg>
           <span class="bay"></span>
           <span class="step-txt"></span>
+          <span class="compact-pill tile-compact" hidden></span>
           <div class="batt-track" title="Battery"><div class="batt-fill"></div></div>
           <span class="batt-txt" title="Battery"></span>
         </div>
@@ -837,22 +932,46 @@ function ensureTileCard(grid, t) {
   return el;
 }
 
-let tierFilter = '';
+let presetFilter = '';
+let lastPresetListSig = '';
 function filterTiles() {
   const tiles = document.querySelectorAll('.tile');
   let count = 0;
   for (const tile of tiles) {
-    tile.hidden = !!tierFilter && tile.dataset.tier !== tierFilter;
+    tile.hidden = !!presetFilter && tile.dataset.preset !== presetFilter;
     if (!tile.hidden) count++;
   }
   document.getElementById('noMatches').hidden = !tiles.length || count > 0;
 }
-const tiers = document.querySelectorAll('#tiers button');
-for (const btn of tiers) btn.onclick = () => {
-  tierFilter = btn.dataset.tier;
-  for (const other of tiers) other.setAttribute('aria-pressed', other === btn);
-  filterTiles();
-};
+function syncPresetButtons(tiles) {
+  const presets = [...new Set(tiles.map(t => t.preset || '').filter(Boolean))];
+  const sig = presets.join('|');
+  if (sig === lastPresetListSig) return;
+  lastPresetListSig = sig;
+  if (presetFilter && !presets.includes(presetFilter)) presetFilter = '';
+  const box = document.getElementById('presetFilters');
+  box.innerHTML = '<h2>Episodes</h2>';
+  if (presets.length <= 1) return;
+  const allBtn = document.createElement('button');
+  allBtn.textContent = 'All';
+  allBtn.dataset.preset = '';
+  allBtn.setAttribute('aria-pressed', String(!presetFilter));
+  box.appendChild(allBtn);
+  for (const p of presets) {
+    const b = document.createElement('button');
+    b.textContent = p.replaceAll('_', ' ');
+    b.dataset.preset = p;
+    b.setAttribute('aria-pressed', String(presetFilter === p));
+    box.appendChild(b);
+  }
+  for (const btn of box.querySelectorAll('button')) {
+    btn.onclick = () => {
+      presetFilter = btn.dataset.preset;
+      for (const other of box.querySelectorAll('button')) other.setAttribute('aria-pressed', String(other === btn));
+      filterTiles();
+    };
+  }
+}
 document.getElementById('compact').onclick = function() {
   this.setAttribute('aria-pressed', document.body.classList.toggle('compact'));
 };
@@ -883,6 +1002,10 @@ async function poll() {
     }
     if (currentLogName !== data.log_name) {
       for (const k of Object.keys(frameVersions)) delete frameVersions[k];
+      for (const k of Object.keys(frameLoaders)) {
+        if (frameLoaders[k]?.blobUrl) URL.revokeObjectURL(frameLoaders[k].blobUrl);
+        delete frameLoaders[k];
+      }
       currentLogName = data.log_name;
       if (!picker.options.length || !Array.from(picker.options).some(o => o.value === currentLogName)) refreshLogList();
       else picker.value = currentLogName;
@@ -911,23 +1034,26 @@ async function poll() {
     for (const t of data.tiles) {
       latestTiles[t.key] = t;
       const el = ensureTileCard(grid, t);
-      const cls = 'tile ' + (t.status === 'EXACT_PASS' ? 'pass' : (t.status === 'FAIL' ? 'fail' : ''));
+      const isErr = t.status === 'ERROR';
+      const passed = t.core_pass ?? ['CORE_PASS','EXACT_PASS'].includes(t.status);
+      const gradedStatus = t.reward != null;
+      const cls = 'tile ' + (gradedStatus ? (passed ? 'pass' : 'fail') : (isErr ? 'fail' : ''));
       if (el.className !== cls) el.className = cls;
 
-      el.dataset.tier = t.tier;
-      setTextIfChanged(el.querySelector('.seed'), `Tier ${t.tier} · Seed ${String(t.seed).padStart(2,'0')}`);
+      el.dataset.preset = t.preset || '';
+      const seedLabel = t.preset ? `${t.preset.replaceAll('_', ' ')} · Seed ${String(t.seed).padStart(2,'0')}` : `Seed ${String(t.seed).padStart(2,'0')}`;
+      setTextIfChanged(el.querySelector('.seed'), seedLabel);
       setTextIfChanged(el.querySelector('h3'), t.task_family);
       setTextIfChanged(el.querySelector('.model-name'), model.split('/').pop());
       displayModelTime(el.querySelector('.model-row b'), t);
       const badge = el.querySelector('.badge');
-      const passed = t.core_pass ?? ['CORE_PASS','EXACT_PASS'].includes(t.status);
-      const gradedStatus = t.reward != null;
-      setTextIfChanged(badge, gradedStatus ? (passed ? 'SUCCESS' : 'FAIL') : statusLabel(t).toUpperCase());
-      badge.className = 'badge ' + (gradedStatus ? (passed ? 'pass' : 'fail') : 'live');
+      const badgeText = gradedStatus ? (passed ? 'PASS' : 'FAIL') : (isErr ? 'ERROR' : (t.paused ? 'PAUSED' : 'RUNNING'));
+      setTextIfChanged(badge, badgeText);
+      badge.className = 'badge ' + (gradedStatus ? (passed ? 'pass' : 'fail') : (isErr ? 'fail' : 'live'));
 
       if (frameVersions[t.key] !== t.frame_id) {
         frameVersions[t.key] = t.frame_id;
-        el.querySelector('.vp-img').src = `/frame/${encodeURIComponent(t.key)}.jpg?v=${t.frame_id}`;
+        requestFrame(t.key, t.frame_id, el.querySelector('.vp-img'));
       }
       setTextIfChanged(el.querySelector('.bay'), t.room);
       const bodyEl = el.querySelector('.body');
@@ -937,6 +1063,16 @@ async function poll() {
         fill.style.width = Math.max(0, Math.min(100, t.battery)) + '%';
         fill.className = 'batt-fill' + (t.battery < 25 ? ' low' : (t.battery < 55 ? ' mid' : ''));
         setTextIfChanged(el.querySelector('.step-txt'), `Step ${t.step} / ${t.max_steps}`);
+        const tileCompCount = t.logged_compaction_count || t.compaction_count || 0;
+        const tileCompTotal = t.logged_compacted_total || t.compacted_total || 0;
+        const compPill = el.querySelector('.tile-compact');
+        if (compPill) {
+          compPill.hidden = !tileCompCount;
+          if (tileCompCount) {
+            setTextIfChanged(compPill, `⚡ ${tileCompCount}c (${tileCompTotal}t)`);
+            compPill.title = `${tileCompCount} compaction(s), ${tileCompTotal} turn(s) compacted`;
+          }
+        }
         const graded = t.reward != null;
         const labels = graded ? ['Reward', 'Faults', 'Mitigated'] : ['Findings', 'Collisions', 'Latency'];
         el.querySelectorAll('.readouts dt').forEach((dt,i) => setTextIfChanged(dt, labels[i]));
@@ -955,7 +1091,7 @@ async function poll() {
            <span>Wall / entity hits <b>${t.wall_hits} / ${t.ent_hits}</b></span>
            <span>Latency <b>${(t.latency_ms/1000).toFixed(1)}s</b></span>
            <span>Tokens <b>${(t.prompt_tokens || 0).toLocaleString()}</b></span>
-           <span>Tool status <b>${!t.step ? '—' : t.tool_ok ? 'OK' : 'Failed'}</b></span>`);
+           <span>Compactions <b style="${tileCompCount ? 'color:var(--yellow)' : ''}">${tileCompCount ? `${tileCompCount} (${tileCompTotal}t)` : '0'}</b></span>`);
         setTextIfChanged(el.querySelector('[data-label="Action"]'), t.last_action_str || '');
         setTextIfChanged(el.querySelector('[data-label="Result"]'), t.last_result_str || '');
         setTextIfChanged(el.querySelector('[data-label="Thought"]'), t.thought || '');
@@ -966,10 +1102,16 @@ async function poll() {
       }
     }
 
+    syncPresetButtons(data.tiles);
     filterTiles();
+    const playAllBtn = document.getElementById('playAllBtn');
+    if (playAllBtn) {
+      const anyPlaying = data.tiles.some(t => !t.paused && t.step < (t.total_logged_steps || t.max_steps));
+      setTextIfChanged(playAllBtn, anyPlaying ? '⏸ Pause all' : '▶ Play all');
+    }
     if (activeFsKey && latestTiles[activeFsKey]) {
       const t = latestTiles[activeFsKey];
-      if (!fsTileDetail || fsTileDetail.total_logged_steps !== t.total_logged_steps || fsTileDetail.key !== activeFsKey) {
+      if (!fsTileDetail || fsTileDetail.step !== t.step || fsTileDetail.total_logged_steps !== t.total_logged_steps || fsTileDetail.key !== activeFsKey) {
         await pollFullscreenDetail();
       } else {
         renderFullscreen(t, fsTileDetail);
@@ -979,7 +1121,8 @@ async function poll() {
     setTextIfChanged(document.getElementById("liveDot"), "Reconnecting");
     console.warn(error);
   } finally {
-    setTimeout(poll, 300);
+    const anyActive = Object.values(latestTiles).some(t => !t.paused);
+    setTimeout(poll, anyActive ? 60 : 250);
   }
 }
 poll();

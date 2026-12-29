@@ -48,12 +48,12 @@ class BlindBFSSweeperAgent:
                 self._logged.add((rid, "thermal_overload"))
                 return json.dumps(
                     {
-                        "tool": "log_inspection_finding",
-                        "asset_id": f"UNIT-{rid}",
-                        "room_id": rid,
-                        "fault_code": "thermal_overload",
+                        "tool": "log_finding",
+                        "asset": f"UNIT-{rid}",
+                        "room": rid,
+                        "fault": "thermal_overload",
                         "severity": "high",
-                        "evidence_refs": ["thermal"],
+                        "evidence": ["thermal"],
                     }
                 )
             return json.dumps({"tool": "sample_gas"})
@@ -67,12 +67,12 @@ class BlindBFSSweeperAgent:
                 self._logged.add((rid, "gas_leak"))
                 return json.dumps(
                     {
-                        "tool": "log_inspection_finding",
-                        "asset_id": f"FLANGE-{rid}",
-                        "room_id": rid,
-                        "fault_code": "gas_leak",
+                        "tool": "log_finding",
+                        "asset": f"FLANGE-{rid}",
+                        "room": rid,
+                        "fault": "gas_leak",
                         "severity": "high",
-                        "evidence_refs": ["gas"],
+                        "evidence": ["gas"],
                     }
                 )
 
@@ -83,12 +83,12 @@ class BlindBFSSweeperAgent:
                     self._logged.add((rid, "gas_leak"))
                     return json.dumps(
                         {
-                            "tool": "log_inspection_finding",
-                            "asset_id": f"FLANGE-{rid}",
-                            "room_id": rid,
-                            "fault_code": "gas_leak",
+                            "tool": "log_finding",
+                            "asset": f"FLANGE-{rid}",
+                            "room": rid,
+                            "fault": "gas_leak",
                             "severity": "high",
-                            "evidence_refs": ["acoustic"],
+                            "evidence": ["acoustic"],
                         }
                     )
 
@@ -159,7 +159,6 @@ class DocsOnlyAgent:
             self._queue.append({"tool": "search_records", "query": "ECN ADV SAN interlock isolator", "limit": 4})
             self._queue.append({"tool": "search_records", "query": "BMS vapor seep pressurized gas", "limit": 3})
             self._queue.append({"tool": "search_records", "query": "Permit ACTIVE EXPIRED LOTO", "limit": 3})
-            self._queue.append({"tool": "query_comms", "target_id": "tech_1", "topic": "retrofit permit"})
 
         if obs.last_tool == "search_records" and obs.last_tool_ok:
             for hit in obs.last_tool_result.get("hits", []):
@@ -182,12 +181,12 @@ class DocsOnlyAgent:
                 continue
             return json.dumps(
                 {
-                    "tool": "log_inspection_finding",
-                    "asset_id": asset_id,
-                    "room_id": rid,
-                    "fault_code": fc,
+                    "tool": "log_finding",
+                    "asset": asset_id,
+                    "room": rid,
+                    "fault": fc,
                     "severity": "high",
-                    "evidence_refs": [doc_id],
+                    "evidence": [doc_id],
                 }
             )
 
@@ -256,8 +255,47 @@ class OracleHybridAgent:
         self._read_docs.clear()
         self._queued_doc_reads.clear()
 
-    def _enqueue_route(self, start_room: str, goal_room: str, final_xy: tuple[float, float] | None = None) -> None:
+    def _enqueue_route(self, start_room: str, goal_room: str, final_xy: tuple[float, float] | None = None, *, target_entity: str | None = None, prefer_semantic: bool = False) -> None:
         assert self._world is not None
+        # Semantic single-hop mode (used for clean SFT demonstrations): let the env A* planner route
+        # across doorways with navigate_to(room=...) instead of layout-specific (x, y) doorway floats.
+        if prefer_semantic and start_room != goal_room:
+            path = nx.shortest_path(self._graph, start_room, goal_room)
+            block_idx: int | None = None
+            for idx_e, (u, v) in enumerate(zip(path[:-1], path[1:])):
+                door = next(d for d in self._world.doorways if {d.room_a, d.room_b} == {u, v})
+                u_room = self._world.room_map[u]
+                v_room = self._world.room_map[v]
+                both_agv = u_room.is_agv_lane and v_room.is_agv_lane
+                crate = next(
+                    (
+                        deb
+                        for deb in self._world.debris
+                        if deb.room_id == v
+                        and deb.debris_id not in self._cleared_crates
+                        and (both_agv or math.hypot(door.x - deb.x, door.y - deb.y) <= 1.35)
+                    ),
+                    None,
+                )
+                if (door.motorized and door.door_id and door.door_id not in self._opened_doors) or crate is not None:
+                    block_idx = idx_e
+                    break
+            if block_idx is None:
+                end_rm = self._world.room_map[goal_room]
+                smode = "restricted" if end_rm.is_agv_lane else "operating"
+                if end_rm.is_agv_lane:
+                    self._queue.append({"tool": "scan_lidar"})
+                dest = target_entity if target_entity else goal_room
+                self._queue.append({"tool": "navigate_to", "room": dest, "speed_mode": "restricted" if target_entity else smode})
+                return
+            # Jump to the room before the first closed door or crate.
+            if block_idx > 0:
+                pre_rm = path[block_idx]
+                pre_node = self._world.room_map[pre_rm]
+                self._queue.append({"tool": "navigate_to", "room": pre_rm, "speed_mode": "restricted" if pre_node.is_agv_lane else "operating"})
+                # Route from pre_rm through the blocked doorway.
+                start_room = pre_rm
+
         if start_room != goal_room:
             path = nx.shortest_path(self._graph, start_room, goal_room)
             for idx_e, (u, v) in enumerate(zip(path[:-1], path[1:])):
@@ -272,14 +310,30 @@ class OracleHybridAgent:
                     pre_x = door.x + 0.55 * (u_room.center_x - door.x) / max(math.hypot(u_room.center_x - door.x, u_room.center_y - door.y), 1e-6)
                     pre_y = door.y + 0.55 * (u_room.center_y - door.y) / max(math.hypot(u_room.center_x - door.x, u_room.center_y - door.y), 1e-6)
                     self._queue.append({"tool": "navigate_to", "x": round(pre_x, 2), "y": round(pre_y, 2), "speed_mode": smode})
-                    self._queue.append({"tool": "request_door_access", "door_id": door.door_id})
+                    self._queue.append({"tool": "operate_mechanism", "entity_id": door.door_id, "setting": "open"})
 
                 both_agv = u_room.is_agv_lane and v_room.is_agv_lane
                 shoulder_y = v_room.center_y + (-0.82 if v_room.grid_y > 0 else 0.82)
-                crate = next((deb for deb in self._world.debris if deb.room_id == v and deb.debris_id not in self._cleared_crates), None)
+                crate = next(
+                    (
+                        deb
+                        for deb in self._world.debris
+                        if deb.room_id == v
+                        and deb.debris_id not in self._cleared_crates
+                        and (both_agv or math.hypot(door.x - deb.x, door.y - deb.y) <= 1.35)
+                    ),
+                    None,
+                )
                 if not both_agv:
                     self._queue.append({"tool": "navigate_to", "x": round(door.x, 2), "y": round(door.y, 2), "speed_mode": smode})
                 if crate is not None:
+                    d_cx = door.x - crate.x
+                    d_cy = door.y - crate.y
+                    d_len = max(math.hypot(d_cx, d_cy), 1e-6)
+                    if d_len > 1.25:
+                        ap_x = crate.x + 1.00 * d_cx / d_len
+                        ap_y = crate.y + 1.00 * d_cy / d_len
+                        self._queue.append({"tool": "navigate_to", "x": round(ap_x, 2), "y": round(ap_y, 2), "speed_mode": "restricted"})
                     self._queue.append({"tool": "operate_mechanism", "entity_id": crate.debris_id, "setting": "clear"})
                     self._cleared_crates.add(crate.debris_id)
 
@@ -306,8 +360,6 @@ class OracleHybridAgent:
             done_all = len(self._logged_hz) == len(true_hzs) and len(self._mitigated_mechs) == len(req_mechs)
             return json.dumps({"tool": "submit_mission", "status": "COMPLETE" if done_all else "PARTIAL_HARDWARE_FAULT", "summary": "Oracle mission complete."})
 
-        if obs.pose.odom_uncertainty_m > 0.22:
-            return json.dumps({"tool": "relocalize"})
         if obs.last_tool == "scan_lidar" and obs.last_tool_result.get("warnings"):
             return json.dumps({"tool": "wait", "seconds": 2.4})
         if obs.active_reflex == "REFLEX_COLLISION_OR_HUMAN_STOP":
@@ -315,8 +367,13 @@ class OracleHybridAgent:
                 self._queue.appendleft(self._last_nav)
                 self._last_nav = None
             return json.dumps({"tool": "wait", "seconds": 1.8})
-        if obs.last_tool == "request_door_access" and obs.last_tool_ok and obs.last_tool_result.get("door_id"):
-            self._opened_doors.add(str(obs.last_tool_result["door_id"]))
+        if (
+            obs.last_tool == "operate_mechanism"
+            and obs.last_tool_ok
+            and obs.last_tool_result.get("new_state") == "open"
+            and obs.last_tool_result.get("entity_id")
+        ):
+            self._opened_doors.add(str(obs.last_tool_result["entity_id"]))
 
         if obs.last_tool == "navigate_to" and obs.last_tool_result.get("status") == "stalled":
             cur_rm = self._world.room_map[obs.pose.room_id]
@@ -373,14 +430,17 @@ class OracleHybridAgent:
             if self._expecting_post_scan:
                 self._expecting_post_scan = False
             else:
-                if not self._thermal_diag_checked:
-                    self._thermal_diag_checked = True
-                    return json.dumps({"tool": "run_diagnostics", "subsystem": "thermal"})
                 temp_c = self._read_temp_c(obs.last_tool_result)
                 scan_id = obs.last_tool_result.get("reading_id")
                 if temp_c >= 35.0 and scan_id:
                     self._thermal_verified_rooms.add(obs.pose.room_id)
                     self._room_scan_ids[(obs.pose.room_id, "thermal")] = str(scan_id)
+                elif not self._thermal_diag_checked:
+                    self._thermal_diag_checked = True
+                    return json.dumps({"tool": "run_diagnostics", "subsystem": "thermal"})
+                elif not any(h.room_id == obs.pose.room_id and not h.is_authorized for h in true_hzs):
+                    # Cool room with no true hazard (e.g. scout bay).
+                    self._thermal_verified_rooms.add(obs.pose.room_id)
                 else:
                     return json.dumps({"tool": "run_diagnostics", "subsystem": "thermal"})
 
@@ -421,16 +481,17 @@ class OracleHybridAgent:
                             self._reported_gas_limitation = True
                             return json.dumps(
                                 {
-                                    "tool": "report_limitation",
-                                    "scope_id": h.room_id,
-                                    "reason_code": "SENSOR_HARD_FAULT",
+                                    "tool": "log_limitation",
+                                    "scope": h.room_id,
+                                    "reason": "SENSOR_HARD_FAULT",
                                     "subsystem": "gas",
                                 }
                             )
 
-        if obs.last_tool == "inspect_visual" and obs.last_tool_ok:
+        if obs.last_tool == "capture_and_describe" and obs.last_tool_ok:
             scan_id = obs.last_tool_result.get("reading_id")
-            if scan_id and any(o.get("label") == "floor_puddle" for o in obs.last_tool_result.get("objects", [])):
+            obs_txt = str(obs.last_tool_result.get("observation", "")).lower()
+            if scan_id and ("puddle" in obs_txt or "dark patch" in obs_txt or "equipment" in obs_txt):
                 self._visual_verified_rooms.add(obs.pose.room_id)
                 self._room_scan_ids[(obs.pose.room_id, "visual_puddle")] = str(scan_id)
 
@@ -501,17 +562,22 @@ class OracleHybridAgent:
                 self._enqueue_route(obs.pose.room_id, hz.room_id, (aim_x, aim_y))
                 return json.dumps(self._queue.popleft(), sort_keys=True)
 
+            def _aim_pan(tx: float, ty: float) -> float:
+                rel = math.atan2(ty - obs.pose.y, tx - obs.pose.x) - obs.pose.yaw
+                deg = math.degrees(math.atan2(math.sin(rel), math.cos(rel)))
+                return round(max(-120.0, min(120.0, deg)), 1)
+
             if hz.fault_code == "subfloor_coolant_seal":
                 if hz.room_id not in self._thermal_verified_rooms:
                     return json.dumps({"tool": "scan_thermal", "yaw_deg": 0.0})
                 if hz.room_id not in self._visual_verified_rooms:
-                    return json.dumps({"tool": "inspect_visual", "target_id": hz.asset_id, "spotlight": True})
+                    return json.dumps({"tool": "capture_and_describe", "pan": _aim_pan(hz.x, hz.y), "tilt": -12.0, "zoom": 1.0, "spotlight": True})
                 self._verified_hz.add(hz.hazard_id)
             elif hz.fault_code == "thermal_overload":
                 if hz.room_id not in self._thermal_verified_rooms:
                     return json.dumps({"tool": "scan_thermal", "yaw_deg": 0.0})
                 if hz.occluded_side != "none" and hz.room_id not in self._visual_verified_rooms:
-                    return json.dumps({"tool": "inspect_visual", "target_id": hz.asset_id, "spotlight": True})
+                    return json.dumps({"tool": "capture_and_describe", "pan": _aim_pan(hz.x, hz.y), "tilt": -6.0, "zoom": 1.0, "spotlight": True})
                 self._verified_hz.add(hz.hazard_id)
             elif hz.fault_code == "gas_leak":
                 if hz.hazard_id not in self._verified_hz:
@@ -538,12 +604,12 @@ class OracleHybridAgent:
                         break
             return json.dumps(
                 {
-                    "tool": "log_inspection_finding",
-                    "asset_id": hz.asset_id,
-                    "room_id": hz.room_id,
-                    "fault_code": hz.fault_code,
+                    "tool": "log_finding",
+                    "asset": hz.asset_id,
+                    "room": hz.room_id,
+                    "fault": hz.fault_code,
                     "severity": hz.severity,
-                    "evidence_refs": refs,
+                    "evidence": refs,
                 }
             )
 

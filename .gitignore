@@ -7,3 +7,8 @@ __pycache__/
 *.jsonl
 .env
 logs/
+docs/dev
+experiments/
+/docs/assets/training-observations.csv
+
+/docs/assets/primary-snapshot.csv

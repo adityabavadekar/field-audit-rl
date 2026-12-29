@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -26,8 +25,9 @@ from fieldaudit.prompts import (
     REFLEX_MSG_THERMAL_STANDOFF,
 )
 from fieldaudit.schemas import EnvConfig, ProximityWarning, RobotPose
-from fieldaudit.sim.builder import TRACK_HALF_WIDTH, WHEEL_RADIUS, yaw_to_quat
-from fieldaudit.sim.npcs import DynamicEntityManager, NPCBrain
+from fieldaudit.sim.builder import wrap_angle, yaw_to_quat
+from fieldaudit.sim.navigator import AutonomousNavigator
+from fieldaudit.sim.npcs import DynamicEntityManager
 from fieldaudit.world.types import FacilityWorld, SensorFaultSpec
 
 logger = get_logger("sim.controller")
@@ -64,14 +64,13 @@ class DriveResult:
     battery_used: float
     reflex_event: str | None = None
     reflex_detail: str | None = None
+    blocked_by: str | None = None
+    replans: int = 0
+    path_taken: tuple[str, ...] = ()
+    est_battery_pct: float = 0.0
 
 
-def _wrap_angle(rad: float) -> float:
-    return math.atan2(math.sin(rad), math.cos(rad))
-
-
-def _corrupt_ocr(text: str, rng: np.random.Generator, drop_prob: float) -> str:
-    return "".join("?" if (ch.isalnum() and float(rng.random()) < drop_prob) else ch for ch in text)
+_wrap_angle = wrap_angle
 
 
 class FaultRuntime:
@@ -130,8 +129,6 @@ class SimController:
         world: FacilityWorld,
         config: EnvConfig,
         rng: np.random.Generator,
-        *,
-        tech_brain: NPCBrain | None = None,
     ) -> None:
         self.model = model
         self.data = data
@@ -139,14 +136,10 @@ class SimController:
         self.config = config
         self._rng = rng
 
-        self.npcs = DynamicEntityManager(world, tech_brain=tech_brain)
+        self.npcs = DynamicEntityManager(world)
         self.faults = FaultRuntime(world.faults)
 
-        self.battery: float = (
-            float(world.initial_battery_override)
-            if world.initial_battery_override is not None
-            else config.max_battery
-        )
+        self.battery: float = config.battery
         self.snapshots_remaining: int = config.max_snapshots
         self.snapshots_used: int = 0
         self.total_physics_steps: int = 0
@@ -181,11 +174,16 @@ class SimController:
         self._right_act_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, "right_wheel_vel")
 
         self._mocap_ids: dict[str, int] = {}
-        self._mocap_z: dict[str, float] = {"agv_01": 0.16, "tech_1": 0.0}
-        for ename in ("agv_01", "tech_1"):
+        self._mocap_z: dict[str, float] = {"agv_01": 0.16}
+        for ename in ("agv_01",):
             bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, ename)
             if bid >= 0:
                 self._mocap_ids[ename] = int(model.body_mocapid[bid])
+
+        self._debris_body_ids: dict[str, int] = {
+            deb.debris_id: int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, f"debris_{deb.debris_id}"))
+            for deb in world.debris
+        }
 
         self._robot_geom_ids: set[int] = set()
         self._wall_geom_ids: set[int] = set()
@@ -196,7 +194,7 @@ class SimController:
                 self._robot_geom_ids.add(gid)
             elif gname.startswith(("wall_", "static_", "geom_door_", "geom_DR-")):
                 self._wall_geom_ids.add(gid)
-            elif gname in ("geom_agv_01", "geom_tech_1"):
+            elif gname == "geom_agv_01":
                 self._entity_geom_ids.add(gid)
 
         self._los_geomgroup = np.array([0, 1, 0, 0, 0, 0], dtype=np.uint8)
@@ -208,6 +206,8 @@ class SimController:
         self._entity_cooldown = 0
         self._sync_mocap()
         mujoco.mj_forward(self.model, self.data)
+        self.traversed_rooms: set[str] = {world.room_at(world.spawn_x, world.spawn_y)}
+        self.navigator = AutonomousNavigator(self)
 
     def close(self) -> None:
         if self._snap_renderer is not None:
@@ -218,8 +218,22 @@ class SimController:
         for ent in self.npcs.entities:
             mid = self._mocap_ids.get(ent.entity_id)
             if mid is not None and mid >= 0:
-                self.data.mocap_pos[mid] = [ent.x, ent.y, self._mocap_z[ent.entity_id]]
+                base_z = self.world.room_map[self.world.room_at(ent.x, ent.y)].elevation_z
+                self.data.mocap_pos[mid] = [ent.x, ent.y, base_z + self._mocap_z[ent.entity_id]]
                 self.data.mocap_quat[mid] = yaw_to_quat(ent.yaw)
+
+    def debris_xyz(
+        self, debris_id: str, default_x: float, default_y: float, default_z: float = 0.0
+    ) -> tuple[float, float, float]:
+        bid = self._debris_body_ids.get(debris_id, -1)
+        if bid >= 0:
+            pos = self.data.xpos[bid]
+            return float(pos[0]), float(pos[1]), float(pos[2])
+        return default_x, default_y, default_z
+
+    def debris_xy(self, debris_id: str, default_x: float, default_y: float) -> tuple[float, float]:
+        bx, by, _ = self.debris_xyz(debris_id, default_x, default_y)
+        return bx, by
 
     def _true_xy_yaw(self) -> tuple[float, float, float]:
         pos = self.data.xpos[self._chassis_body_id]
@@ -249,7 +263,8 @@ class SimController:
         dist = math.hypot(dx, dy)
         if dist < 1e-6:
             return True
-        self._ray_pnt[0], self._ray_pnt[1], self._ray_pnt[2] = ax, ay, SIM_PHYSICS.los_ray_height_m
+        ray_z = float(self.data.xpos[self._chassis_body_id][2]) + max(0.18, SIM_PHYSICS.los_ray_height_m - 0.08)
+        self._ray_pnt[0], self._ray_pnt[1], self._ray_pnt[2] = ax, ay, ray_z
         self._ray_vec[0], self._ray_vec[1], self._ray_vec[2] = dx / dist, dy / dist, 0.0
         self._ray_geomid[0] = -1
         hit_dist = float(
@@ -317,6 +332,8 @@ class SimController:
             return False
 
         rx1, ry1, _ = self._true_xy_yaw()
+        cur_rid = self.world.room_at(rx1, ry1)
+        self.traversed_rooms.add(cur_rid)
         ds = math.hypot(rx1 - rx0, ry1 - ry0)
         if ds > 1e-4:
             self._distance_since_reloc += ds
@@ -325,6 +342,11 @@ class SimController:
             self._odom_drift_yaw = _wrap_angle(
                 self._odom_drift_yaw + float(self._rng.normal(0.0, SIM_PHYSICS.odom_drift_yaw_per_m * ds))
             )
+            if not self.world.room_map[cur_rid].is_dark:
+                self._odom_drift_x *= 0.90
+                self._odom_drift_y *= 0.90
+                self._odom_drift_yaw *= 0.90
+                self._distance_since_reloc = min(self._distance_since_reloc, 1.2)
         return True
 
     def _check_safety_reflex(
@@ -421,8 +443,7 @@ class SimController:
         for obs_st in self.world.static_obstacles:
             _add_box_warn(obs_st.x, obs_st.y, obs_st.half_x, obs_st.half_y)
         for deb in self.world.debris:
-            bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, f"debris_{deb.debris_id}")
-            bx, by = (float(self.data.xpos[bid][0]), float(self.data.xpos[bid][1])) if bid >= 0 else (deb.x, deb.y)
+            bx, by = self.debris_xy(deb.debris_id, deb.x, deb.y)
             _add_box_warn(bx, by, deb.half_size, deb.half_size)
 
         for hz in self.world.hazards:
@@ -453,124 +474,8 @@ class SimController:
         speed_mode: str = "operating",
         on_step: StepCallback | None = None,
     ) -> DriveResult:
-        start_battery = self.battery
-        start_phys = self.total_physics_steps
-        rx0, ry0, _ = self._true_xy_yaw()
-        init_dist = math.hypot(target_x - rx0, target_y - ry0)
-
-        if self.battery <= 0.0:
-            p = self.get_pose()
-            return DriveResult("battery_depleted", speed_mode, target_x, target_y, p.x, p.y, round(init_dist, 3), 0, 0, 0, 0, 0.0)
-
-        self.active_reflex = None
-        max_ctrl = self.config.max_drive_ctrl_steps
-        arrival_tol = SIM_PHYSICS.arrival_tol_m
-        if speed_mode == "restricted":
-            max_v, max_omega = SIM_PHYSICS.restricted_max_v, SIM_PHYSICS.restricted_max_omega
-            stall_window, stall_min = SIM_PHYSICS.restricted_stall_window, SIM_PHYSICS.restricted_stall_min_m
-        else:
-            max_v, max_omega = SIM_PHYSICS.operating_max_v, SIM_PHYSICS.operating_max_omega
-            stall_window, stall_min = SIM_PHYSICS.operating_stall_window, SIM_PHYSICS.operating_stall_min_m
-        pos_hist: deque[tuple[float, float]] = deque(maxlen=stall_window)
-
-        local_wall = 0
-        local_entity = 0
-        status = "timeout"
-        reflex_event: str | None = None
-        reflex_detail: str | None = None
-        ctrl_steps = 0
-
-        for ctrl_steps in range(1, max_ctrl + 1):
-            rx, ry, yaw = self._true_xy_yaw()
-            est_x, est_y = rx + self._odom_drift_x, ry + self._odom_drift_y
-            dx, dy = target_x - est_x, target_y - est_y
-            dist = math.hypot(dx, dy)
-            if dist <= arrival_tol:
-                status = "arrived"
-                break
-
-            r_ev, r_det = self._check_safety_reflex(rx, ry, dx / max(dist, 1e-6), dy / max(dist, 1e-6), speed_mode)
-            if r_ev is not None:
-                status = "reflex_stop"
-                reflex_event, reflex_detail = r_ev, r_det
-                self.active_reflex = r_ev
-                if r_ev == "REFLEX_THERMAL_STANDOFF":
-                    for _ in range(10):
-                        self._step_physics(-5.0, -5.0)
-                        if on_step is not None:
-                            on_step(self.model, self.data)
-                break
-
-            desired_yaw = math.atan2(dy, dx)
-            heading_err = _wrap_angle(desired_yaw - yaw)
-            if abs(heading_err) > 0.75:
-                v_cmd = 0.0
-                omega_cmd = float(np.clip(2.6 * heading_err, -max_omega, max_omega))
-            else:
-                align_scale = max(0.25, math.cos(heading_err))
-                v_cmd = min(max_v, 1.35 * dist) * align_scale
-                omega_cmd = float(np.clip(2.8 * heading_err, -max_omega, max_omega))
-
-            left_vel = (v_cmd - omega_cmd * TRACK_HALF_WIDTH) / WHEEL_RADIUS
-            right_vel = (v_cmd + omega_cmd * TRACK_HALF_WIDTH) / WHEEL_RADIUS
-
-            ok = self._step_physics(left_vel, right_vel)
-            if on_step is not None:
-                on_step(self.model, self.data)
-            if not ok:
-                status = "nan_guard"
-                break
-
-            new_wall, new_entity = self._check_contacts(
-                robot_moving=(abs(left_vel) > 0.5 or abs(right_vel) > 0.5)
-            )
-            if new_wall:
-                self.wall_collisions += 1
-                local_wall += 1
-            if new_entity:
-                self.entity_collisions += 1
-                local_entity += 1
-
-            effort = 0.5 * (abs(left_vel) + abs(right_vel)) / SIM_PHYSICS.max_wheel_vel
-            mult = BATTERY_COSTS.restricted_multiplier if speed_mode == "restricted" else 1.0
-            self.battery = max(0.0, self.battery - (BATTERY_COSTS.drive_base_tick + BATTERY_COSTS.drive_effort_tick * effort) * mult)
-            if self.battery <= 0.0:
-                status = "battery_depleted"
-                break
-
-            if abs(heading_err) > 0.75:
-                pos_hist.clear()
-            else:
-                pos_hist.append((rx, ry))
-                if len(pos_hist) == stall_window:
-                    ox, oy = pos_hist[0]
-                    if math.hypot(rx - ox, ry - oy) < stall_min:
-                        status = "stalled"
-                        break
-
-        for _ in range(4):
-            if not self._step_physics(0.0, 0.0):
-                status = "nan_guard"
-                break
-            if on_step is not None:
-                on_step(self.model, self.data)
-
-        p = self.get_pose()
-        return DriveResult(
-            status=status,
-            speed_mode=speed_mode,
-            target_x=round(target_x, 3),
-            target_y=round(target_y, 3),
-            final_x=p.x,
-            final_y=p.y,
-            distance_remaining=round(math.hypot(target_x - p.x, target_y - p.y), 3),
-            ctrl_steps=ctrl_steps,
-            physics_steps=self.total_physics_steps - start_phys,
-            wall_collisions=local_wall,
-            entity_collisions=local_entity,
-            battery_used=round(start_battery - self.battery, 3),
-            reflex_event=reflex_event,
-            reflex_detail=reflex_detail,
+        return self.navigator.navigate_to(
+            target_x, target_y, speed_mode=speed_mode, on_step=on_step
         )
 
     def wait(self, seconds: float, *, on_step: StepCallback | None = None) -> dict[str, Any]:
@@ -593,23 +498,6 @@ class SimController:
             "sim_time": round(float(self.data.time), 2),
         }
 
-    def relocalize(self, *, on_step: StepCallback | None = None) -> dict[str, Any]:
-        """Reset accumulated odometry drift via fiducial / LiDAR landmark alignment."""
-        prev_drift = round(math.hypot(self._odom_drift_x, self._odom_drift_y), 4)
-        self.battery = max(0.0, self.battery - BATTERY_COSTS.relocalize)
-        dt_ctrl = self.config.physics_timestep * self.config.nstep
-        self._hold_position(max(1, int(round(0.4 / dt_ctrl))), on_step)
-        self._odom_drift_x = 0.0
-        self._odom_drift_y = 0.0
-        self._odom_drift_yaw = 0.0
-        self._distance_since_reloc = 0.0
-        pose = self.get_pose()
-        return {
-            "ok": True,
-            "cleared_drift_m": prev_drift,
-            "pose": pose.model_dump(),
-        }
-
     def dock_and_charge(
         self, dock_id: str, target_pct: int, *, on_step: StepCallback | None = None
     ) -> dict[str, Any]:
@@ -624,12 +512,9 @@ class SimController:
                 "ok": False,
                 "error": "ERR_OUT_OF_REACH",
                 "dock_id": dock_id,
-                "dock_xy": [round(dock.x, 2), round(dock.y, 2)],
-                "distance_m": round(dist, 2),
-                "max_dock_range_m": self.config.dock_range,
             }
 
-        target = min(max(100.0, self.config.max_battery), float(target_pct))
+        target = min(self.config.battery, float(target_pct))
         if self.battery >= target:
             return {"ok": True, "dock_id": dock_id, "battery": round(self.battery, 2), "charged_sec": 0.0}
 
@@ -650,64 +535,86 @@ class SimController:
             "sim_time": round(float(self.data.time), 2),
         }
 
-    def request_door_access(
-        self, door_id: str, *, on_step: StepCallback | None = None
+    @staticmethod
+    def _out_of_reach_error(
+        entity_id: str,
+        dist: float,
+        reach: float,
+        *,
+        has_los: bool,
+        same_room: bool,
     ) -> dict[str, Any]:
-        """Access-control API opening a motorized sliding door via its real MuJoCo slide actuator."""
-        door = next((d for d in self.world.doorways if d.door_id == door_id), None)
-        if door is None:
-            return {"ok": False, "error": f"UNKNOWN_DOOR:{door_id}"}
-        rx, ry, _ = self._true_xy_yaw()
-        dist = math.hypot(door.x - rx, door.y - ry)
-        if dist > self.config.door_access_range:
-            return {
-                "ok": False,
-                "error": "ERR_OUT_OF_REACH",
-                "door_id": door_id,
-                "distance_m": round(dist, 2),
-                "max_range_m": self.config.door_access_range,
-            }
-        if door.interlock_entity and self.mechanism_states.get(door.interlock_entity) not in (0.0, "off", "closed"):
-            return {"ok": False, "error": "ERR_INTERLOCK_LOCKED", "door_id": door_id, "interlock": door.interlock_entity}
-
-        aid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, f"act_{door_id}")
-        if aid >= 0:
-            self.data.ctrl[aid] = self.config.wall_height + 0.14
-        self._hold_position(32, on_step)
-        self.battery = max(0.0, self.battery - BATTERY_COSTS.door_access)
-        self.door_states[door_id] = "open"
-        return {"ok": True, "door_id": door_id, "state": "open", "sim_time": round(float(self.data.time), 2)}
+        res: dict[str, Any] = {
+            "ok": False,
+            "error": "ERR_OUT_OF_REACH",
+            "entity_id": entity_id,
+            "reach_m": round(reach, 2),
+            "los": "clear" if has_los else "blocked",
+        }
+        if same_room:
+            res["distance_m"] = round(dist, 2)
+            if dist <= reach and not has_los:
+                res["detail"] = "line of sight obstructed; reposition around obstacle"
+            elif dist > reach and not has_los:
+                res["detail"] = "move closer and reposition for clear line of sight"
+            else:
+                res["detail"] = "move closer to target"
+        else:
+            res["detail"] = "target not in current room; navigate to target room first"
+        return res
 
     def operate_mechanism(
         self, entity_id: str, setting: float | str, *, on_step: StepCallback | None = None
     ) -> dict[str, Any]:
         """Physically actuate valves, switches/fans, doors, or light crates over MuJoCo substeps."""
         if self.active_reflex in ("REFLEX_COLLISION_OR_HUMAN_STOP", "REFLEX_THERMAL_STANDOFF"):
-            return {"ok": False, "error": "ERR_REFLEX_ACTIVE", "active_reflex": self.active_reflex}
+            return {
+                "ok": False,
+                "error": "ERR_REFLEX_ACTIVE",
+                "active_reflex": self.active_reflex,
+                "detail": (
+                    "Active safety reflex blocks actuation. "
+                    "Recovery: call wait(seconds=2..5) for moving hazards to clear or navigate_to() a safe standoff position."
+                ),
+            }
 
         rx, ry, _ = self._true_xy_yaw()
+        cur_room = self.world.room_at(rx, ry)
         self.battery = max(0.0, self.battery - BATTERY_COSTS.mechanism_precheck)
 
         rack = next((s for s in self.world.static_obstacles if s.obstacle_id == entity_id), None)
         if rack is not None:
             dist = math.hypot(rack.x - rx, rack.y - ry)
-            if dist > self.config.arm_reach + 0.35:
-                return {"ok": False, "error": "ERR_OUT_OF_REACH", "entity_id": entity_id, "distance_m": round(dist, 2)}
+            reach = self.config.arm_reach + 0.35
+            if dist > reach:
+                return self._out_of_reach_error(
+                    entity_id,
+                    dist,
+                    reach,
+                    has_los=self._has_line_of_sight(rx, ry, rack.x, rack.y),
+                    same_room=(cur_room == rack.room_id),
+                )
             return {
                 "ok": False,
                 "error": "ERR_OVER_TORQUE",
                 "entity_id": entity_id,
-                "mass_kg": rack.mass_kg,
-                "arm_limit_kg": SIM_PHYSICS.arm_payload_limit_kg,
             }
 
         deb = next((d for d in self.world.debris if d.debris_id == entity_id), None)
         if deb is not None:
-            bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, f"debris_{deb.debris_id}")
-            bx, by = (float(self.data.xpos[bid][0]), float(self.data.xpos[bid][1])) if bid >= 0 else (deb.x, deb.y)
+            bid = self._debris_body_ids.get(deb.debris_id, -1)
+            bx, by = self.debris_xy(deb.debris_id, deb.x, deb.y)
             dist = math.hypot(bx - rx, by - ry)
-            if dist > self.config.arm_reach + 0.25 or not self._has_line_of_sight(rx, ry, bx, by):
-                return {"ok": False, "error": "ERR_OUT_OF_REACH", "entity_id": entity_id, "distance_m": round(dist, 2)}
+            reach = self.config.arm_reach + 0.25
+            has_los = self._has_line_of_sight(rx, ry, bx, by)
+            if dist > reach or not has_los:
+                return self._out_of_reach_error(
+                    entity_id,
+                    dist,
+                    reach,
+                    has_los=has_los,
+                    same_room=(cur_room == self.world.room_at(bx, by)),
+                )
             if setting != "clear":
                 return {"ok": False, "error": "INVALID_SETTING_FOR_CRATE", "expected": "clear"}
             rm_deb = self.world.room_map[self.world.room_at(bx, by)]
@@ -749,22 +656,66 @@ class SimController:
         door = next((d for d in self.world.doorways if d.door_id == entity_id), None)
         if door is not None:
             dist = math.hypot(door.x - rx, door.y - ry)
-            if dist > self.config.arm_reach + 0.35:
-                return {"ok": False, "error": "ERR_OUT_OF_REACH", "entity_id": entity_id, "distance_m": round(dist, 2)}
+            reach = self.config.door_access_range
+            if dist > reach:
+                return self._out_of_reach_error(
+                    entity_id,
+                    dist,
+                    reach,
+                    has_los=self._has_line_of_sight(rx, ry, door.x, door.y),
+                    same_room=(cur_room in (door.room_a, door.room_b)),
+                )
+            jid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, f"jnt_{entity_id}")
+            qadr = int(self.model.jnt_qposadr[jid]) if jid >= 0 else -1
             if setting == "close":
                 for d_item in self.world.debris:
-                    bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, f"debris_{d_item.debris_id}")
-                    bx, by = float(self.data.xpos[bid][0]), float(self.data.xpos[bid][1])
+                    bx, by = self.debris_xy(d_item.debris_id, d_item.x, d_item.y)
                     if math.hypot(bx - door.x, by - door.y) < 0.65:
-                        return {"ok": False, "error": "ERR_JAMMED_OR_BLOCKED", "blocking_entity": d_item.debris_id}
+                        return {"ok": False, "error": "ERR_JAMMED_OR_BLOCKED", "entity_id": entity_id}
                 aid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, f"act_{entity_id}")
                 if aid >= 0:
                     self.data.ctrl[aid] = 0.0
-                self._hold_position(28, on_step)
+                for _ in range(48):
+                    self._step_physics(0.0, 0.0)
+                    if on_step is not None:
+                        on_step(self.model, self.data)
+                    if qadr >= 0 and float(self.data.qpos[qadr]) <= 0.06:
+                        break
+                actual_lift = float(self.data.qpos[qadr]) if qadr >= 0 else 0.0
+                if actual_lift > 0.20:
+                    return {
+                        "ok": False,
+                        "error": "ERR_JAMMED_OR_BLOCKED",
+                        "entity_id": entity_id,
+                        "detail": f"door failed to close (lift={actual_lift:.2f}m)",
+                    }
                 self.door_states[entity_id] = "closed"
                 return {"ok": True, "entity_id": entity_id, "new_state": "closed"}
             if setting == "open":
-                return self.request_door_access(entity_id, on_step=on_step)
+                if door.interlock_entity and self.mechanism_states.get(door.interlock_entity) not in (0.0, "off", "closed"):
+                    return {"ok": False, "error": "ERR_INTERLOCK_LOCKED", "entity_id": entity_id}
+                aid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, f"act_{entity_id}")
+                target_lift = self.config.wall_height + 0.14
+                min_clear_lift = self.config.wall_height * 0.75
+                if aid >= 0:
+                    self.data.ctrl[aid] = target_lift
+                for _ in range(64):
+                    self._step_physics(0.0, 0.0)
+                    if on_step is not None:
+                        on_step(self.model, self.data)
+                    if qadr >= 0 and float(self.data.qpos[qadr]) >= target_lift - 0.12:
+                        break
+                actual_lift = float(self.data.qpos[qadr]) if qadr >= 0 else target_lift
+                self.battery = max(0.0, self.battery - BATTERY_COSTS.door_access)
+                if actual_lift < min_clear_lift:
+                    return {
+                        "ok": False,
+                        "error": "ERR_JAMMED_OR_BLOCKED",
+                        "entity_id": entity_id,
+                        "detail": f"door jammed before reaching open clearance (lift={actual_lift:.2f}m < {min_clear_lift:.2f}m)",
+                    }
+                self.door_states[entity_id] = "open"
+                return {"ok": True, "entity_id": entity_id, "new_state": "open", "sim_time": round(float(self.data.time), 2)}
             return {"ok": False, "error": "INVALID_SETTING_FOR_DOOR"}
 
         mech = next((m for m in self.world.mechanisms if m.entity_id == entity_id), None)
@@ -774,16 +725,13 @@ class SimController:
         dist = math.hypot(mech.x - rx, mech.y - ry)
         has_los = self._has_line_of_sight(rx, ry, mech.x, mech.y)
         if dist > self.config.arm_reach or not has_los:
-            err_payload: dict[str, Any] = {
-                "ok": False,
-                "error": "ERR_OUT_OF_REACH",
-                "entity_id": entity_id,
-                "distance_m": round(dist, 2),
-                "arm_reach_m": self.config.arm_reach,
-            }
-            if has_los:
-                err_payload["target_xy"] = [round(mech.x, 2), round(mech.y, 2)]
-            return err_payload
+            return self._out_of_reach_error(
+                entity_id,
+                dist,
+                self.config.arm_reach,
+                has_los=has_los,
+                same_room=(cur_room == mech.room_id),
+            )
 
         self.battery = max(0.0, self.battery - BATTERY_COSTS.mechanism_actuate)
 
@@ -811,7 +759,6 @@ class SimController:
                 "mechanism_type": "valve",
                 "setting": round(val, 2),
                 "joint_angle_rad": round(actual_rad, 2),
-                "leak_isolated": val <= SENSOR_THRESHOLDS.valve_closed_tol,
             }
 
         if setting not in ("on", "off"):
@@ -828,26 +775,66 @@ class SimController:
         }
 
     def scan_lidar(self, step: int) -> dict[str, Any]:
+        """360-degree geometric LiDAR return: pure ranges, bearings, extents, and tracked moving-cluster kinematics."""
         self.battery = max(0.0, self.battery - BATTERY_COSTS.scan_lidar)
-        rx, ry, _ = self._true_xy_yaw()
+        rx, ry, yaw = self._true_xy_yaw()
         room_id = self.world.room_at(rx, ry)
         lrange = self.config.lidar_range
+
+        def _bearing(tx: float, ty: float) -> float:
+            return round(math.degrees(_wrap_angle(math.atan2(ty - ry, tx - rx) - yaw)), 1)
 
         obstacles: list[dict[str, Any]] = []
         for st in self.world.static_obstacles:
             d = math.hypot(st.x - rx, st.y - ry)
             if d <= lrange and self._has_line_of_sight(rx, ry, st.x, st.y):
                 obstacles.append(
-                    {"id": st.obstacle_id, "label": st.label, "movable": False, "mass_kg": st.mass_kg, "distance_m": round(d, 2), "x": round(st.x, 2), "y": round(st.y, 2)}
+                    {
+                        "x": round(st.x, 2),
+                        "y": round(st.y, 2),
+                        "distance_m": round(d, 2),
+                        "bearing_deg": _bearing(st.x, st.y),
+                        "approx_width_m": round(max(st.half_x, st.half_y) * 2.0, 2),
+                    }
                 )
         for deb in self.world.debris:
-            bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, f"debris_{deb.debris_id}")
-            bx, by = (float(self.data.xpos[bid][0]), float(self.data.xpos[bid][1])) if bid >= 0 else (deb.x, deb.y)
+            bx, by = self.debris_xy(deb.debris_id, deb.x, deb.y)
             d = math.hypot(bx - rx, by - ry)
             if d <= lrange and self._has_line_of_sight(rx, ry, bx, by):
                 obstacles.append(
-                    {"id": deb.debris_id, "label": "light_crate", "movable": True, "mass_kg": deb.mass, "distance_m": round(d, 2), "x": round(bx, 2), "y": round(by, 2)}
+                    {
+                        "x": round(bx, 2),
+                        "y": round(by, 2),
+                        "distance_m": round(d, 2),
+                        "bearing_deg": _bearing(bx, by),
+                        "approx_width_m": round(deb.half_size * 2.0, 2),
+                    }
                 )
+        for mech in self.world.mechanisms:
+            d = math.hypot(mech.x - rx, mech.y - ry)
+            if d <= lrange and self._has_line_of_sight(rx, ry, mech.x, mech.y):
+                obstacles.append(
+                    {
+                        "x": round(mech.x, 2),
+                        "y": round(mech.y, 2),
+                        "distance_m": round(d, 2),
+                        "bearing_deg": _bearing(mech.x, mech.y),
+                        "approx_width_m": 0.32,
+                    }
+                )
+        for dock in self.world.docks:
+            d = math.hypot(dock.x - rx, dock.y - ry)
+            if d <= lrange and self._has_line_of_sight(rx, ry, dock.x, dock.y):
+                obstacles.append(
+                    {
+                        "x": round(dock.x, 2),
+                        "y": round(dock.y, 2),
+                        "distance_m": round(d, 2),
+                        "bearing_deg": _bearing(dock.x, dock.y),
+                        "approx_width_m": 0.50,
+                    }
+                )
+        obstacles.sort(key=lambda o: o["distance_m"])
 
         moving_entities: list[dict[str, Any]] = []
         warnings: list[str] = []
@@ -859,15 +846,12 @@ class SimController:
                 eta = round(d / closing, 2) if closing > 0.15 else None
                 moving_entities.append(
                     {
-                        "moving_entity": ent.entity_id,
-                        "kind": ent.kind,
-                        "state": ent.state,
-                        "room_id": self.world.room_at(ent.x, ent.y),
                         "x": round(ent.x, 2),
                         "y": round(ent.y, 2),
                         "vx": round(ent.vx, 2),
                         "vy": round(ent.vy, 2),
                         "distance_m": round(d, 2),
+                        "bearing_deg": _bearing(ent.x, ent.y),
                         "closing_speed_mps": round(closing, 2),
                         "eta_sec": eta,
                     }
@@ -875,64 +859,38 @@ class SimController:
                 if eta is not None and eta <= SAFETY_ZONES.lidar_approach_eta_s:
                     warnings.append(
                         LIDAR_APPROACH_WARNING_TEMPLATE.format(
-                            entity_id=ent.entity_id,
                             dist=d,
                             closing=closing,
                             eta=eta,
                         )
                     )
 
-        fixtures: list[dict[str, Any]] = []
-        for mech in self.world.mechanisms:
-            d = math.hypot(mech.x - rx, mech.y - ry)
-            if d <= lrange and self._has_line_of_sight(rx, ry, mech.x, mech.y):
-                fixtures.append(
-                    {
-                        "entity_id": mech.entity_id,
-                        "kind": mech.mechanism_type,
-                        "room_id": mech.room_id,
-                        "state": self.mechanism_states[mech.entity_id],
-                        "x": round(mech.x, 2),
-                        "y": round(mech.y, 2),
-                        "distance_m": round(d, 2),
-                    }
-                )
-        for dock in self.world.docks:
-            d = math.hypot(dock.x - rx, dock.y - ry)
-            if d <= lrange and self._has_line_of_sight(rx, ry, dock.x, dock.y):
-                fixtures.append(
-                    {
-                        "entity_id": dock.dock_id,
-                        "kind": "charging_dock",
-                        "room_id": dock.room_id,
-                        "x": round(dock.x, 2),
-                        "y": round(dock.y, 2),
-                        "distance_m": round(d, 2),
-                    }
-                )
-
         door_list = []
         for door in self.world.doorways:
             if room_id in (door.room_a, door.room_b):
-                other = door.room_b if door.room_a == room_id else door.room_a
+                d = math.hypot(door.x - rx, door.y - ry)
+                dstate = self.door_states.get(door.door_id, "open") if door.door_id else "open"
                 door_list.append(
                     {
-                        "leads_to": other,
-                        "door_id": door.door_id,
-                        "state": self.door_states.get(door.door_id, "open") if door.door_id else "open",
                         "x": round(door.x, 2),
                         "y": round(door.y, 2),
+                        "distance_m": round(d, 2),
+                        "bearing_deg": _bearing(door.x, door.y),
                         "clearance_m": round(door.width, 2),
+                        "passable": dstate == "open",
                     }
                 )
 
-        return {"ok": True, "room_id": room_id, "obstacles": obstacles, "fixtures": fixtures, "moving_entities": moving_entities, "doorways": door_list, "warnings": warnings}
+        return {"ok": True, "obstacles": obstacles, "moving_entities": moving_entities, "doorways": door_list, "warnings": warnings}
+
+    def _next_scan_id(self) -> str:
+        self._scan_seq += 1
+        return f"SCAN-{self._scan_seq:03d}"
 
     def _mint_proof(
         self, step: int, modality: str, room_id: str, asset_ids: list[str], value: float
     ) -> str:
-        self._scan_seq += 1
-        rid = f"SCAN-{self._scan_seq:03d}"
+        rid = self._next_scan_id()
         self.proof_ledger.append(
             SensorProofRecord(
                 reading_id=rid,
@@ -957,7 +915,7 @@ class SimController:
             return {"ok": False, "room_id": room_id, "status": "SENSOR_ERROR", "fault_code": fault.fault_code, "fresh": False}
 
         messy_roll = float(self._rng.random())
-        if fault is None and messy_roll < self.config.messy_feedback_rate * 0.16:
+        if fault is None and messy_roll < self.config.document_noise * 0.16:
             return {"ok": False, "room_id": room_id, "status": "TIMEOUT_RETRY", "fresh": False}
 
         observed_assets: list[str] = []
@@ -1000,14 +958,18 @@ class SimController:
                 healthy = True
 
         fresh, age_sec = True, 0
-        if healthy and self.config.messy_feedback_rate * 0.16 <= messy_roll < self.config.messy_feedback_rate * 0.30:
+        if healthy and self.config.document_noise * 0.16 <= messy_roll < self.config.document_noise * 0.30:
             fresh, age_sec, reported_c = False, int(self._rng.integers(25, 65)), self._last_thermal_c
         else:
             reported_c = raw_c
             if healthy:
                 self._last_thermal_c = raw_c
 
-        reading_id = self._mint_proof(step, "thermal", room_id, observed_assets, reported_c) if (healthy and fresh) else None
+        reading_id = (
+            self._mint_proof(step, "thermal", room_id, observed_assets, reported_c)
+            if (healthy and fresh)
+            else self._next_scan_id()
+        )
 
         val, unit = (round(reported_c * 9.0 / 5.0 + 32.0, 2), "F") if room.legacy_units else (round(reported_c, 2), "C")
         return {"ok": True, "reading_id": reading_id, "room_id": room_id, "yaw_deg": yaw_deg, "temperature": val, "unit": unit, "fresh": fresh, "age_sec": age_sec, "generic_redline_c": SENSOR_THRESHOLDS.thermal_generic_redline_c}
@@ -1044,12 +1006,16 @@ class SimController:
             healthy = True
 
         fresh, age_sec = True, 0
-        if healthy and float(self._rng.random()) < self.config.messy_feedback_rate * 0.16:
+        if healthy and float(self._rng.random()) < self.config.document_noise * 0.16:
             fresh, age_sec, ppm = False, int(self._rng.integers(20, 55)), self._last_gas_ppm
         elif healthy:
             self._last_gas_ppm = ppm
 
-        reading_id = self._mint_proof(step, "gas", room_id, observed_assets, ppm) if (healthy and fresh) else None
+        reading_id = (
+            self._mint_proof(step, "gas", room_id, observed_assets, ppm)
+            if (healthy and fresh)
+            else self._next_scan_id()
+        )
 
         room = self.world.room_map[room_id]
         pval = (
@@ -1106,20 +1072,29 @@ class SimController:
             "signal_to_noise_db": snr_db,
         }
 
-    def inspect_visual(
-        self, target_id: str, spotlight: bool, step: int, *, on_step: StepCallback | None = None
+    def capture_and_describe(
+        self,
+        pan: float = 0.0,
+        tilt: float = 0.0,
+        zoom: float = 1.0,
+        spotlight: bool = False,
+        step: int = 0,
+        *,
+        on_step: StepCallback | None = None,
     ) -> dict[str, Any]:
-        """Costly optical zoom inspection: noisy edge-CV + optional real 256x256 robot_cam PNG."""
+        """Optical camera capture at (pan, tilt, zoom, spotlight) returning plain-text VLM-emulated perception."""
+        from fieldaudit.sim.perception import capture_image_with_ledger
+
         if self.snapshots_remaining <= 0:
             return {"ok": False, "error": "snapshot_quota_exhausted", "snapshots_remaining": 0}
-        if self.battery < BATTERY_COSTS.inspect_visual_min_battery:
+        if self.battery < BATTERY_COSTS.capture_and_describe_min_battery:
             return {"ok": False, "error": "insufficient_battery_for_visual", "battery": round(self.battery, 2)}
 
         self.snapshots_remaining -= 1
         self.snapshots_used += 1
         self.battery = max(
             0.0,
-            self.battery - (BATTERY_COSTS.inspect_visual_spotlight if spotlight else BATTERY_COSTS.inspect_visual),
+            self.battery - (BATTERY_COSTS.capture_and_describe_spotlight if spotlight else BATTERY_COSTS.capture_and_describe),
         )
 
         dt_ctrl = self.config.physics_timestep * self.config.nstep
@@ -1127,87 +1102,6 @@ class SimController:
 
         rx, ry, _ = self._true_xy_yaw()
         room_id = self.world.room_at(rx, ry)
-        room = self.world.room_map[room_id]
-        lights_on = any(
-            m.room_id == room_id and m.mechanism_type == "light" and self.mechanism_states[m.entity_id] == "on"
-            for m in self.world.mechanisms
-        )
-        lux = (
-            SENSOR_THRESHOLDS.unlit_dark_lux
-            if (room.is_dark and not spotlight and not lights_on)
-            else (SENSOR_THRESHOLDS.spotlight_lux if spotlight else SENSOR_THRESHOLDS.lit_room_lux)
-        )
-        is_dark_unlit = lux < SENSOR_THRESHOLDS.dark_lux_threshold
-
-        objects: list[dict[str, Any]] = []
-        vrange = self.config.visual_range
-        occluded_error = False
-        puddle_assets: list[str] = []
-        for hz in self.world.hazards:
-            if hz.room_id != room_id:
-                continue
-            d = math.hypot(hz.x - rx, hz.y - ry)
-            if d > vrange or not self._has_line_of_sight(rx, ry, hz.x, hz.y):
-                continue
-            if hz.occluded_side == "west" and rx < hz.x - 0.15:
-                occluded_error = True
-                objects.append({"label": "occluded_asset", "asset_id": hz.asset_id, "occluded": True, "blocked_sector": "west"})
-                continue
-            eq_blur = is_dark_unlit or d > 2.2
-            eq_drop_p = 0.65 if is_dark_unlit else (0.30 if d > 2.4 else (0.15 if d > 1.8 else 0.0))
-            objects.append(
-                {
-                    "label": "equipment_tag",
-                    "distance_m": round(d, 2),
-                    "ocr": _corrupt_ocr(f"{hz.asset_id} / {hz.equipment.upper()}", self._rng, eq_drop_p),
-                    "conf": round(0.38 if is_dark_unlit else (0.62 if d > 2.2 else 0.93), 2),
-                    "blur": eq_blur,
-                }
-            )
-            if hz.has_puddle:
-                objects.append(
-                    {
-                        "label": "floor_puddle",
-                        "asset_id": hz.asset_id,
-                        "room_id": hz.room_id,
-                        "distance_m": round(d, 2),
-                        "conf": round(max(0.35, 0.93 - 0.14 * d - (0.4 if is_dark_unlit else 0.0)), 2),
-                        "blur": is_dark_unlit or d > 2.4,
-                    }
-                )
-                if not is_dark_unlit:
-                    puddle_assets.append(hz.asset_id)
-            if hz.surface_finish != "painted":
-                finish_desc = (
-                    "bare_polished_metal"
-                    if hz.surface_finish == "bare_stainless"
-                    else "clear_acrylic_viewport"
-                )
-                objects.append({"label": "asset_surface", "asset_id": hz.asset_id, "finish": finish_desc, "distance_m": round(d, 2)})
-
-        for mech in self.world.mechanisms:
-            d = math.hypot(mech.x - rx, mech.y - ry)
-            if d <= vrange and self._has_line_of_sight(rx, ry, mech.x, mech.y):
-                blur = is_dark_unlit or d > 2.2
-                drop_p = 0.6 if is_dark_unlit else (0.25 if d > 2.2 else 0.03)
-                objects.append(
-                    {
-                        "label": "placard",
-                        "entity_id": mech.entity_id,
-                        "setting": self.mechanism_states[mech.entity_id],
-                        "x": round(mech.x, 2),
-                        "y": round(mech.y, 2),
-                        "distance_m": round(d, 2),
-                        "ocr": _corrupt_ocr(mech.placard_text, self._rng, drop_p),
-                        "conf": round(0.42 if blur else 0.92, 2),
-                        "blur": blur,
-                    }
-                )
-
-        for ent in self.npcs.entities:
-            d = math.hypot(ent.x - rx, ent.y - ry)
-            if d <= vrange + 1.0 and self._has_line_of_sight(rx, ry, ent.x, ent.y):
-                objects.append({"label": ent.entity_id, "kind": ent.kind, "state": ent.state, "distance_m": round(d, 2)})
 
         image_path: str | None = None
         if self.config.render_snapshots:
@@ -1221,22 +1115,35 @@ class SimController:
             imageio.imwrite(str(out_file), rgb)
             image_path = str(out_file)
 
-        err = (
-            "ERR_LOW_LUX_SPOTLIGHT_REQUIRED"
-            if is_dark_unlit
-            else ("ERR_VIEWPOINT_OCCLUDED_REPOSITION" if occluded_error else None)
+        cap = capture_image_with_ledger(
+            self,
+            pan_deg=pan,
+            tilt_deg=tilt,
+            zoom=zoom,
+            spotlight=spotlight,
         )
-        reading_id = self._mint_proof(step, "visual_puddle", room_id, puddle_assets, lux) if err is None else None
+        if cap.is_dark_unlit:
+            return {
+                "ok": False,
+                "reading_id": None,
+                "error": "ERR_LOW_LUX_SPOTLIGHT_REQUIRED",
+                "snapshots_remaining": self.snapshots_remaining,
+                "observation": cap.text,
+                "image_path": image_path,
+            }
+
+        err = "ERR_VIEWPOINT_OCCLUDED_REPOSITION" if cap.occluded_error else None
+        reading_id = (
+            self._mint_proof(step, "visual_puddle", room_id, cap.verified_visual_assets, cap.lux)
+            if err is None
+            else None
+        )
         return {
             "ok": err is None,
             "reading_id": reading_id,
             "error": err,
-            "target_id": target_id,
-            "room_id": room_id,
-            "lux": lux,
-            "spotlight_used": spotlight,
             "snapshots_remaining": self.snapshots_remaining,
-            "objects": objects,
+            "observation": cap.text,
             "image_path": image_path,
         }
 
@@ -1261,7 +1168,7 @@ class SimController:
             "active_reflex": self.active_reflex,
             "odom_uncertainty_m": self.get_pose().odom_uncertainty_m,
             "subsystems": report,
-            "raw_log_tail": f"wdog_ok=1 batt={self.battery:.1f}% [TRUNCATED 142B]",
+            "raw_log_tail": f"wdog_ok=1 batt={self.battery:.1f}%",
         }
 
     def recover_subsystem(self, subsystem: str, action: str, step: int) -> dict[str, Any]:

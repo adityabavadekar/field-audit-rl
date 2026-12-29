@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import textwrap
+import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 import mujoco
 import numpy as np
 
 from fieldaudit.env.field_audit_env import FieldAuditEnv
 from fieldaudit.schemas import AuditBreakdown, Observation
+from fieldaudit.tool_contracts import clip_text, format_tool_result_brief
 
 
 def _battery_bar(pct: float, width: int = 12) -> str:
@@ -25,52 +27,8 @@ def _fmt_action_brief(action: dict[str, Any] | None) -> str:
         return "none"
     tool = str(action.get("tool", "?"))
     args = [f"{k}={v}" for k, v in action.items() if k != "tool"]
-    joined = ", ".join(args)
-    if len(joined) > 54:
-        joined = joined[:51] + "..."
+    joined = clip_text(", ".join(args), 54)
     return f"{tool}({joined})" if joined else f"{tool}()"
-
-
-def _fmt_result_brief(tool: str, ok: bool, res: dict[str, Any]) -> str:
-    if not ok:
-        err = res.get("error") or res.get("detail") or res.get("status") or res.get("reflex_event") or "failed"
-        return f"WARN: {str(err)[:52]}"
-    if tool == "navigate_to":
-        return f"{res.get('status')} (d={res.get('distance_remaining')}m)"
-    if tool == "scan_thermal":
-        return f"{res.get('temperature')} deg{res.get('unit')} fresh={res.get('fresh')}"
-    if tool == "sample_gas":
-        return f"{res.get('gas_ppm')} ppm fresh={res.get('fresh')}"
-    if tool == "scan_acoustic":
-        return f"{res.get('peak_db')} dB ({res.get('dominant_band_khz')})"
-    if tool == "inspect_visual":
-        objs = [o.get("label") for o in res.get("objects", [])]
-        return f"lux={res.get('lux')} seen={objs[:4]}"
-    if tool == "scan_lidar":
-        return f"obs={len(res.get('obstacles', []))} fix={len(res.get('fixtures', []))} mov={len(res.get('moving_entities', []))}"
-    if tool == "operate_mechanism":
-        val = res.get("new_state", res.get("setting", res.get("displacement_m")))
-        return f"{res.get('entity_id')} -> {val}"
-    if tool == "search_records":
-        return f"hits={[h.get('doc_id') for h in res.get('hits', [])]}"
-    if tool == "read_record":
-        return f"{res.get('doc_id')}: {str(res.get('title', ''))[:40]}"
-    if tool == "log_inspection_finding":
-        return f"proof={'VALID' if res.get('physical_proof_valid') else 'INVALID'}"
-    if tool == "run_diagnostics":
-        faults = [f"{k}:{v['fault_code']}" for k, v in res.get("subsystems", {}).items() if v.get("fault_code")]
-        return f"faults={','.join(faults) or 'all OK'}"
-    if tool == "recover_subsystem":
-        return str(res.get("status"))
-    if tool == "query_comms":
-        return str(res.get("reply", ""))[:52]
-    if tool == "dock_and_charge":
-        return f"charged -> {res.get('battery')}%"
-    if tool == "request_door_access":
-        return f"{res.get('door_id')} -> {res.get('state')}"
-    if tool == "submit_mission":
-        return f"SUBMITTED ({res.get('status')})"
-    return "OK"
 
 
 @dataclass
@@ -118,8 +76,11 @@ class ViewerHUDState:
         if cum_cost_usd is not None:
             self.cum_cost_usd = cum_cost_usd
 
-        if action and action.get("tool") == "navigate_to" and "x" in action and "y" in action:
-            self.nav_target = (float(action["x"]), float(action["y"]))
+        if action and action.get("tool") == "navigate_to":
+            if "x" in action and "y" in action and action["x"] is not None and action["y"] is not None:
+                self.nav_target = (float(action["x"]), float(action["y"]))
+            elif "target_x" in obs.last_tool_result and "target_y" in obs.last_tool_result:
+                self.nav_target = (float(obs.last_tool_result["target_x"]), float(obs.last_tool_result["target_y"]))
         elif action and action.get("tool") != "wait":
             self.nav_target = None
 
@@ -155,7 +116,7 @@ def build_hud_texts(
     tl_left = "\n".join(
         [
             f"FieldAudit-RL ({hud.mode_label})",
-            "Task / Tier / Seed",
+            "Task / Map / Seed",
             "Battery",
             "Step / Sim Time",
             "Robot Pose / Drift",
@@ -167,9 +128,9 @@ def build_hud_texts(
     tl_right = "\n".join(
         [
             f"{hud.model_label}",
-            f"{world.task_family} | T{env.config.tier} | seed={world.seed}",
+            f"{world.task_family} | {env.config.map_knowledge} ({len(world.rooms)}b) | seed={world.seed}",
             f"{_battery_bar(obs.battery)}",
-            f"{obs.step:02d}/{obs.max_steps} ({obs.steps_remaining} left) | t={obs.sim_time:.1f}s",
+            f"{obs.step:02d}/{obs.max_steps} ({obs.steps_remaining} left) | t={obs.sim_time:.1f}/{obs.mission_deadline:.0f}s",
             f"Bay {obs.pose.room_id} ({obs.pose.x:+.2f}, {obs.pose.y:+.2f}) | drift {obs.pose.odom_uncertainty_m:.2f}m",
             f"{obs.doc_queries_remaining}/{env.config.max_doc_queries} queries | {obs.snapshots_remaining}/{env.config.max_snapshots} captures",
             f"Wall {obs.bumper_collisions} | Entity {obs.entity_collisions} | {obs.active_reflex or 'NONE'}",
@@ -228,16 +189,18 @@ def build_hud_texts(
 
     tool_name = str((hud.last_action or {}).get("tool") or obs.last_tool or "init")
     act_str = _fmt_action_brief(hud.last_action)
-    res_str = _fmt_result_brief(tool_name, obs.last_tool_ok, obs.last_tool_result)
+    res_str = format_tool_result_brief(tool_name, obs.last_tool_ok, obs.last_tool_result, max_len=64)
 
     bl_lines = [
-        f"ACTION : {act_str[:88]}",
-        f"RESULT : {res_str[:88]}",
+        f"ACTION : {clip_text(act_str, 88)}",
+        f"RESULT : {clip_text(res_str, 88)}",
     ]
     if hud.last_thought:
         clean_thought = " ".join(hud.last_thought.encode("ascii", "ignore").decode("ascii").split())
         if clean_thought:
-            wrapped = textwrap.wrap(clean_thought, width=88)[:2]
+            wrapped = textwrap.wrap(clean_thought, width=88)
+            if len(wrapped) > 2:
+                wrapped = [wrapped[0], clip_text(wrapped[1] + " " + wrapped[2], 88)]
             for idx, line in enumerate(wrapped):
                 prefix = "THOUGHT: " if idx == 0 else "         "
                 bl_lines.append(f"{prefix}{line}")
@@ -251,6 +214,42 @@ def build_hud_texts(
     ]
 
     return texts
+
+
+def init_viewer_camera(viewer: Any, env: FieldAuditEnv, obs: Observation, hud: ViewerHUDState) -> None:
+    """Configure overview camera, initial 3D overlays, and HUD texts for a passive MuJoCo viewer."""
+    assert env.world is not None
+    min_x, max_x, min_y, max_y = env.world.bounds
+    cx, cy = 0.5 * (min_x + max_x), 0.5 * (min_y + max_y)
+    span = max(max_x - min_x, max_y - min_y)
+    viewer.cam.lookat[:] = [cx, cy, 0.2]
+    viewer.cam.distance = max(13.0, span * 1.25)
+    viewer.cam.azimuth = 90.0
+    viewer.cam.elevation = -56.0
+    update_scene_overlays(viewer.user_scn, env, hud)
+    viewer.set_texts(build_hud_texts(env, obs, hud))
+    viewer.sync()
+
+
+def make_viewer_step_callback(
+    viewer: Any, env: FieldAuditEnv, hud: ViewerHUDState, dt_ctrl: float
+) -> Callable[[Any, Any], None]:
+    """Shared real-time physics step callback syncing passive MuJoCo viewer overlays and pacing."""
+
+    def _on_phys(_m: Any, _d: Any) -> None:
+        t0 = time.perf_counter()
+        if viewer is not None and viewer.is_running():
+            if env.controller is not None:
+                p = env.controller.get_pose()
+                hud.record_robot_pos(p.x, p.y)
+            with viewer.lock():
+                update_scene_overlays(viewer.user_scn, env, hud)
+            viewer.sync()
+        rem = dt_ctrl - (time.perf_counter() - t0)
+        if rem > 0:
+            time.sleep(rem)
+
+    return _on_phys
 
 
 def update_scene_overlays(
@@ -283,7 +282,7 @@ def update_scene_overlays(
             ident,
             np.array([1.0, 1.0, 1.0, 1.0], dtype=np.float32),
         )
-        g.label = text[:95]
+        g.label = clip_text(text, 95)
         n += 1
 
     def add_dot(x: float, y: float, z: float, radius: float, rgba: tuple[float, float, float, float]) -> None:

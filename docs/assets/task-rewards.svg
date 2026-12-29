@@ -1,0 +1,190 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 655" width="1280" height="655" font-family="Inter, Arial, sans-serif" role="img"><title>Reward by inspection task</title>
+<rect x="0" y="0" width="1280" height="655" rx="16" fill="#F8FAFD"/>
+<text x="34" y="48" font-size="31" text-anchor="start" font-weight="700" fill="#132C42">Reward by inspection task</text>
+<text x="35" y="82" font-size="19" text-anchor="start" font-weight="500" fill="#475F74">Each policy ran six nominal grid missions. Higher scores are better.</text>
+<text x="380" y="122" font-size="20" text-anchor="middle" font-weight="700" fill="#132C42">Task T1</text>
+<text x="380" y="145" font-size="17" text-anchor="middle" font-weight="500" fill="#475F74">Shift change</text>
+<rect x="312" y="160" width="1.5" height="442" rx="0" fill="#DEE6ED"/>
+<rect x="380" y="160" width="1.5" height="442" rx="0" fill="#93A6B8"/>
+<rect x="448" y="160" width="1.5" height="442" rx="0" fill="#DEE6ED"/>
+<text x="538" y="122" font-size="20" text-anchor="middle" font-weight="700" fill="#132C42">Task T2</text>
+<text x="538" y="145" font-size="17" text-anchor="middle" font-weight="500" fill="#475F74">Surface effects</text>
+<rect x="470" y="160" width="1.5" height="442" rx="0" fill="#DEE6ED"/>
+<rect x="538" y="160" width="1.5" height="442" rx="0" fill="#93A6B8"/>
+<rect x="606" y="160" width="1.5" height="442" rx="0" fill="#DEE6ED"/>
+<text x="696" y="122" font-size="20" text-anchor="middle" font-weight="700" fill="#132C42">Task T3</text>
+<text x="696" y="145" font-size="17" text-anchor="middle" font-weight="500" fill="#475F74">Cross-sensitivity</text>
+<rect x="628" y="160" width="1.5" height="442" rx="0" fill="#DEE6ED"/>
+<rect x="696" y="160" width="1.5" height="442" rx="0" fill="#93A6B8"/>
+<rect x="764" y="160" width="1.5" height="442" rx="0" fill="#DEE6ED"/>
+<text x="854" y="122" font-size="20" text-anchor="middle" font-weight="700" fill="#132C42">Task T4</text>
+<text x="854" y="145" font-size="17" text-anchor="middle" font-weight="500" fill="#475F74">Vault interlock</text>
+<rect x="786" y="160" width="1.5" height="442" rx="0" fill="#DEE6ED"/>
+<rect x="854" y="160" width="1.5" height="442" rx="0" fill="#93A6B8"/>
+<rect x="922" y="160" width="1.5" height="442" rx="0" fill="#DEE6ED"/>
+<text x="1012" y="122" font-size="20" text-anchor="middle" font-weight="700" fill="#132C42">Task T5</text>
+<text x="1012" y="145" font-size="17" text-anchor="middle" font-weight="500" fill="#475F74">Stale map</text>
+<rect x="944" y="160" width="1.5" height="442" rx="0" fill="#DEE6ED"/>
+<rect x="1012" y="160" width="1.5" height="442" rx="0" fill="#93A6B8"/>
+<rect x="1080" y="160" width="1.5" height="442" rx="0" fill="#DEE6ED"/>
+<text x="1170" y="122" font-size="20" text-anchor="middle" font-weight="700" fill="#132C42">Task T6</text>
+<text x="1170" y="145" font-size="17" text-anchor="middle" font-weight="500" fill="#475F74">Sensor failure</text>
+<rect x="1102" y="160" width="1.5" height="442" rx="0" fill="#DEE6ED"/>
+<rect x="1170" y="160" width="1.5" height="442" rx="0" fill="#93A6B8"/>
+<rect x="1238" y="160" width="1.5" height="442" rx="0" fill="#DEE6ED"/>
+<text x="35" y="634" font-size="18" text-anchor="start" font-weight="500" fill="#475F74">Each column spans −1 to +1. The center line marks zero.</text>
+<circle cx="42" cy="180" r="8" fill="#245BDB"/>
+<text x="60" y="186" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Gemini 3.5 Flash Lite</text>
+<rect x="380" y="178" width="2.9716" height="4" rx="0" fill="#245BDB"/>
+<circle cx="382.9716" cy="180" r="6" fill="#245BDB"/>
+<rect x="538" y="178" width="44.2" height="4" rx="0" fill="#245BDB"/>
+<circle cx="582.2" cy="180" r="6" fill="#245BDB"/>
+<rect x="696" y="178" width="44.2" height="4" rx="0" fill="#245BDB"/>
+<circle cx="740.2" cy="180" r="6" fill="#245BDB"/>
+<rect x="854" y="178" width="67.7824" height="4" rx="0" fill="#245BDB"/>
+<circle cx="921.7824" cy="180" r="6" fill="#245BDB"/>
+<rect x="988.2" y="178" width="23.799999999999997" height="4" rx="0" fill="#245BDB"/>
+<circle cx="988.2" cy="180" r="6" fill="#245BDB"/>
+<rect x="1170" y="178" width="12.24" height="4" rx="0" fill="#245BDB"/>
+<circle cx="1182.24" cy="180" r="6" fill="#245BDB"/>
+<circle cx="42" cy="220" r="8" fill="#6C38B3"/>
+<text x="60" y="226" font-size="19" text-anchor="start" font-weight="700" fill="#6C38B3">Qwen3 4B (GRPO)</text>
+<rect x="325.6" y="218" width="54.400000000000006" height="4" rx="0" fill="#6C38B3"/>
+<circle cx="325.6" cy="220" r="6" fill="#6C38B3"/>
+<rect x="538" y="218" width="67.7824" height="4" rx="0" fill="#6C38B3"/>
+<circle cx="605.7824" cy="220" r="6" fill="#6C38B3"/>
+<rect x="696" y="218" width="5.1" height="4" rx="0" fill="#6C38B3"/>
+<circle cx="701.1" cy="220" r="6" fill="#6C38B3"/>
+<rect x="854" y="218" width="7.31" height="4" rx="0" fill="#6C38B3"/>
+<circle cx="861.31" cy="220" r="6" fill="#6C38B3"/>
+<rect x="1012" y="218" width="14.96" height="4" rx="0" fill="#6C38B3"/>
+<circle cx="1026.96" cy="220" r="6" fill="#6C38B3"/>
+<rect x="1163.2" y="218" width="6.800000000000001" height="4" rx="0" fill="#6C38B3"/>
+<circle cx="1163.2" cy="220" r="6" fill="#6C38B3"/>
+<circle cx="42" cy="260" r="8" fill="#00947A"/>
+<text x="60" y="266" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Qwen3 8B</text>
+<rect x="371.0784" y="258" width="8.921600000000002" height="4" rx="0" fill="#00947A"/>
+<circle cx="371.0784" cy="260" r="6" fill="#00947A"/>
+<rect x="526.95" y="258" width="11.05" height="4" rx="0" fill="#00947A"/>
+<circle cx="526.95" cy="260" r="6" fill="#00947A"/>
+<rect x="681.55" y="258" width="14.45" height="4" rx="0" fill="#00947A"/>
+<circle cx="681.55" cy="260" r="6" fill="#00947A"/>
+<rect x="837.0" y="258" width="17.0" height="4" rx="0" fill="#00947A"/>
+<circle cx="837.0" cy="260" r="6" fill="#00947A"/>
+<rect x="1004.35" y="258" width="7.65" height="4" rx="0" fill="#00947A"/>
+<circle cx="1004.35" cy="260" r="6" fill="#00947A"/>
+<rect x="1152.15" y="258" width="17.85" height="4" rx="0" fill="#00947A"/>
+<circle cx="1152.15" cy="260" r="6" fill="#00947A"/>
+<circle cx="42" cy="300" r="8" fill="#E37813"/>
+<text x="60" y="306" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Nemotron 3.5 Lightning</text>
+<rect x="337.0784" y="298" width="42.9216" height="4" rx="0" fill="#E37813"/>
+<circle cx="337.0784" cy="300" r="6" fill="#E37813"/>
+<rect x="532.56" y="298" width="5.44" height="4" rx="0" fill="#E37813"/>
+<circle cx="532.56" cy="300" r="6" fill="#E37813"/>
+<rect x="696" y="298" width="41.48" height="4" rx="0" fill="#E37813"/>
+<circle cx="737.48" cy="300" r="6" fill="#E37813"/>
+<rect x="840.4" y="298" width="13.600000000000001" height="4" rx="0" fill="#E37813"/>
+<circle cx="840.4" cy="300" r="6" fill="#E37813"/>
+<rect x="987.35" y="298" width="24.65" height="4" rx="0" fill="#E37813"/>
+<circle cx="987.35" cy="300" r="6" fill="#E37813"/>
+<rect x="1124.95" y="298" width="45.05" height="4" rx="0" fill="#E37813"/>
+<circle cx="1124.95" cy="300" r="6" fill="#E37813"/>
+<circle cx="42" cy="340" r="8" fill="#007569"/>
+<text x="60" y="346" font-size="19" text-anchor="start" font-weight="700" fill="#007569">Qwen3 4B (SFT)</text>
+<rect x="380" y="338" width="32.3" height="4" rx="0" fill="#007569"/>
+<circle cx="412.3" cy="340" r="6" fill="#007569"/>
+<rect x="477.99" y="338" width="60.01" height="4" rx="0" fill="#007569"/>
+<circle cx="477.99" cy="340" r="6" fill="#007569"/>
+<rect x="692.6" y="338" width="3.4000000000000004" height="4" rx="0" fill="#007569"/>
+<circle cx="692.6" cy="340" r="6" fill="#007569"/>
+<rect x="854" y="338" width="7.31" height="4" rx="0" fill="#007569"/>
+<circle cx="861.31" cy="340" r="6" fill="#007569"/>
+<rect x="982.76" y="338" width="29.24" height="4" rx="0" fill="#007569"/>
+<circle cx="982.76" cy="340" r="6" fill="#007569"/>
+<rect x="1122.4" y="338" width="47.599999999999994" height="4" rx="0" fill="#007569"/>
+<circle cx="1122.4" cy="340" r="6" fill="#007569"/>
+<circle cx="42" cy="380" r="8" fill="#8545BD"/>
+<text x="60" y="386" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Nemotron 3.5 Super VL</text>
+<rect x="312.0" y="378" width="68.0" height="4" rx="0" fill="#8545BD"/>
+<circle cx="312.0" cy="380" r="6" fill="#8545BD"/>
+<rect x="492.1" y="378" width="45.900000000000006" height="4" rx="0" fill="#8545BD"/>
+<circle cx="492.1" cy="380" r="6" fill="#8545BD"/>
+<rect x="685.8" y="378" width="10.2" height="4" rx="0" fill="#8545BD"/>
+<circle cx="685.8" cy="380" r="6" fill="#8545BD"/>
+<rect x="854" y="378" width="3.4000000000000004" height="4" rx="0" fill="#8545BD"/>
+<circle cx="857.4" cy="380" r="6" fill="#8545BD"/>
+<rect x="998.4" y="378" width="13.600000000000001" height="4" rx="0" fill="#8545BD"/>
+<circle cx="998.4" cy="380" r="6" fill="#8545BD"/>
+<rect x="1132.6" y="378" width="37.400000000000006" height="4" rx="0" fill="#8545BD"/>
+<circle cx="1132.6" cy="380" r="6" fill="#8545BD"/>
+<circle cx="42" cy="420" r="8" fill="#C53972"/>
+<text x="60" y="426" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Qwen3 4B (Base)</text>
+<rect x="340.47839999999997" y="418" width="39.52160000000001" height="4" rx="0" fill="#C53972"/>
+<circle cx="340.47839999999997" cy="420" r="6" fill="#C53972"/>
+<rect x="513.35" y="418" width="24.65" height="4" rx="0" fill="#C53972"/>
+<circle cx="513.35" cy="420" r="6" fill="#C53972"/>
+<rect x="647.55" y="418" width="48.45" height="4" rx="0" fill="#C53972"/>
+<circle cx="647.55" cy="420" r="6" fill="#C53972"/>
+<rect x="816.6" y="418" width="37.400000000000006" height="4" rx="0" fill="#C53972"/>
+<circle cx="816.6" cy="420" r="6" fill="#C53972"/>
+<rect x="971.2" y="418" width="40.8" height="4" rx="0" fill="#C53972"/>
+<circle cx="971.2" cy="420" r="6" fill="#C53972"/>
+<rect x="1121.55" y="418" width="48.45" height="4" rx="0" fill="#C53972"/>
+<circle cx="1121.55" cy="420" r="6" fill="#C53972"/>
+<circle cx="42" cy="460" r="8" fill="#168CB7"/>
+<text x="60" y="466" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Inkling 2 Mini</text>
+<rect x="312.0" y="458" width="68.0" height="4" rx="0" fill="#168CB7"/>
+<circle cx="312.0" cy="460" r="6" fill="#168CB7"/>
+<rect x="507.4" y="458" width="30.6" height="4" rx="0" fill="#168CB7"/>
+<circle cx="507.4" cy="460" r="6" fill="#168CB7"/>
+<rect x="638.2" y="458" width="57.8" height="4" rx="0" fill="#168CB7"/>
+<circle cx="638.2" cy="460" r="6" fill="#168CB7"/>
+<rect x="837.0" y="458" width="17.0" height="4" rx="0" fill="#168CB7"/>
+<circle cx="837.0" cy="460" r="6" fill="#168CB7"/>
+<rect x="968.48" y="458" width="43.52" height="4" rx="0" fill="#168CB7"/>
+<circle cx="968.48" cy="460" r="6" fill="#168CB7"/>
+<rect x="1137.36" y="458" width="32.64" height="4" rx="0" fill="#168CB7"/>
+<circle cx="1137.36" cy="460" r="6" fill="#168CB7"/>
+<circle cx="42" cy="500" r="8" fill="#B9392D"/>
+<text x="60" y="506" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Nemotron 3 Nano Omni</text>
+<rect x="363.68" y="498" width="16.32" height="4" rx="0" fill="#B9392D"/>
+<circle cx="363.68" cy="500" r="6" fill="#B9392D"/>
+<rect x="470.0" y="498" width="68.0" height="4" rx="0" fill="#B9392D"/>
+<circle cx="470.0" cy="500" r="6" fill="#B9392D"/>
+<rect x="628.0" y="498" width="68.0" height="4" rx="0" fill="#B9392D"/>
+<circle cx="628.0" cy="500" r="6" fill="#B9392D"/>
+<rect x="807.08" y="498" width="46.919999999999995" height="4" rx="0" fill="#B9392D"/>
+<circle cx="807.08" cy="500" r="6" fill="#B9392D"/>
+<rect x="981.4" y="498" width="30.6" height="4" rx="0" fill="#B9392D"/>
+<circle cx="981.4" cy="500" r="6" fill="#B9392D"/>
+<rect x="1102.0" y="498" width="68.0" height="4" rx="0" fill="#B9392D"/>
+<circle cx="1102.0" cy="500" r="6" fill="#B9392D"/>
+<circle cx="42" cy="540" r="8" fill="#84911A"/>
+<text x="60" y="546" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">Qwen2.5 7B Instruct</text>
+<rect x="312.0" y="538" width="68.0" height="4" rx="0" fill="#84911A"/>
+<circle cx="312.0" cy="540" r="6" fill="#84911A"/>
+<rect x="492.95" y="538" width="45.05" height="4" rx="0" fill="#84911A"/>
+<circle cx="492.95" cy="540" r="6" fill="#84911A"/>
+<rect x="633.95" y="538" width="62.05" height="4" rx="0" fill="#84911A"/>
+<circle cx="633.95" cy="540" r="6" fill="#84911A"/>
+<rect x="820.0" y="538" width="34.0" height="4" rx="0" fill="#84911A"/>
+<circle cx="820.0" cy="540" r="6" fill="#84911A"/>
+<rect x="957.6" y="538" width="54.400000000000006" height="4" rx="0" fill="#84911A"/>
+<circle cx="957.6" cy="540" r="6" fill="#84911A"/>
+<rect x="1112.2" y="538" width="57.8" height="4" rx="0" fill="#84911A"/>
+<circle cx="1112.2" cy="540" r="6" fill="#84911A"/>
+<circle cx="42" cy="580" r="8" fill="#44516B"/>
+<text x="60" y="586" font-size="19" text-anchor="start" font-weight="600" fill="#132C42">SmolLM3 3B</text>
+<rect x="339.2" y="578" width="40.8" height="4" rx="0" fill="#44516B"/>
+<circle cx="339.2" cy="580" r="6" fill="#44516B"/>
+<rect x="470.0" y="578" width="68.0" height="4" rx="0" fill="#44516B"/>
+<circle cx="470.0" cy="580" r="6" fill="#44516B"/>
+<rect x="628.0" y="578" width="68.0" height="4" rx="0" fill="#44516B"/>
+<circle cx="628.0" cy="580" r="6" fill="#44516B"/>
+<rect x="786.0" y="578" width="68.0" height="4" rx="0" fill="#44516B"/>
+<circle cx="786.0" cy="580" r="6" fill="#44516B"/>
+<rect x="954.2" y="578" width="57.8" height="4" rx="0" fill="#44516B"/>
+<circle cx="954.2" cy="580" r="6" fill="#44516B"/>
+<rect x="1102.0" y="578" width="68.0" height="4" rx="0" fill="#44516B"/>
+<circle cx="1102.0" cy="580" r="6" fill="#44516B"/>
+</svg>

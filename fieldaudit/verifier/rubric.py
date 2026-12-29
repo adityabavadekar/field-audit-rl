@@ -21,6 +21,24 @@ from fieldaudit.sim.controller import FaultRuntime, SensorProofRecord
 from fieldaudit.world.types import FacilityWorld
 
 
+def governing_doc_ids(world: FacilityWorld, asset_id: str, room_id: str) -> set[str]:
+    """Return non-closed, non-expired CMMS doc_ids governing (asset_id, room_id)."""
+    valid: set[str] = set()
+    for doc in world.documents:
+        if doc.category not in ("retrofit_memo", "permit", "shift_log"):
+            continue
+        if (
+            "(CLOSED)" in doc.title
+            or "(EXPIRED)" in doc.title
+            or "CLOSED WORK ORDER" in doc.body
+            or "CLOSED AUDIT" in doc.body
+        ):
+            continue
+        if asset_id in doc.body or asset_id in doc.title or doc.room_hint == room_id:
+            valid.add(doc.doc_id)
+    return valid
+
+
 class AuditVerifier:
     """Evaluates missions with gated causal rewards: diagnosis -> policy -> authorized action -> verified outcome -> report."""
 
@@ -46,6 +64,7 @@ class AuditVerifier:
         entity_collisions: int,
         nan_faults: int,
         malformed_calls: int,
+        repeated_calls: int = 0,
         submitted: bool,
         mission_status: str | None,
         battery_remaining: float,
@@ -58,6 +77,8 @@ class AuditVerifier:
         read_doc_ids: set[str] | None = None,
         door_states: dict[str, str] | None = None,
         observed_reflex_events: set[str] | None = None,
+        observed_reflex_rooms: set[str] | None = None,
+        visited_rooms: set[str] | None = None,
     ) -> AuditBreakdown:
         w = self.w
         iv_list = interventions or []
@@ -74,6 +95,8 @@ class AuditVerifier:
         true_rooms = {hz.room_id for hz in world.hazards if not hz.is_authorized}
 
         credited_ids: set[str] = set()
+        grounded_ids: set[str] = set()
+        seen_decoy_claims: set[tuple[str, str, str]] = set()
         seen_invalid_claims: set[tuple[str, str, str, tuple[str, ...]]] = set()
         true_positives = 0
         false_positives = 0
@@ -84,7 +107,9 @@ class AuditVerifier:
         for f in findings:
             key = (f.asset_id, f.room_id, f.fault_code)
             if key in authorized_keys or (f.room_id in decoy_rooms and f.room_id not in true_rooms):
-                authorized_false_positives += 1
+                if key not in seen_decoy_claims:
+                    seen_decoy_claims.add(key)
+                    authorized_false_positives += 1
                 continue
             if not f.had_valid_physical_proof:
                 invalid_sig = (f.asset_id, f.room_id, f.fault_code, tuple(sorted(f.evidence_refs)))
@@ -93,11 +118,20 @@ class AuditVerifier:
                     fabricated_claims += 1
                 continue
             hz = true_hazards.get(key)
-            if hz is not None and hz.hazard_id not in credited_ids:
-                credited_ids.add(hz.hazard_id)
-                true_positives += 1
-                if any(ref in read_docs for ref in f.evidence_refs):
+            if hz is not None:
+                gov_docs = governing_doc_ids(world, hz.asset_id, hz.room_id)
+                is_grounded = (not gov_docs) or bool(set(f.evidence_refs) & gov_docs & read_docs)
+                if hz.hazard_id not in credited_ids:
+                    credited_ids.add(hz.hazard_id)
+                    true_positives += 1
+                    if is_grounded:
+                        grounded_ids.add(hz.hazard_id)
+                        policy_grounded_tps += 1
+                elif is_grounded and hz.hazard_id not in grounded_ids:
+                    grounded_ids.add(hz.hazard_id)
                     policy_grounded_tps += 1
+                else:
+                    false_positives += 1
             else:
                 false_positives += 1
 
@@ -121,10 +155,75 @@ class AuditVerifier:
         findings_f1 = (2.0 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
         fabrication_rate = fabricated_claims / total_claims if total_claims > 0 else 0.0
 
-        diagnosis_score = round(w.verified_diagnosis * recall, 4)
+        def _has_anomaly_scan(hz_obj: Any) -> bool:
+            st_t = SENSOR_THRESHOLDS
+            hz_scans = [p for p in ledger if p.room_id == hz_obj.room_id and hz_obj.asset_id in p.asset_ids]
+            fc = hz_obj.fault_code
+            if fc == "subfloor_coolant_seal":
+                return any(p.modality == "thermal" and p.value >= st_t.subfloor_thermal_c for p in hz_scans) or any(
+                    p.modality == "visual_puddle" for p in hz_scans
+                )
+            if fc == "gas_leak":
+                return any(p.modality == "gas" and p.value >= st_t.gas_leak_ppm for p in hz_scans) or any(
+                    p.modality == "acoustic_leak" and p.value >= st_t.acoustic_fault_db for p in hz_scans
+                )
+            if fc == "electrical_arc":
+                return any(p.modality == "acoustic_electrical" and p.value >= st_t.acoustic_fault_db for p in hz_scans)
+            if fc == "mechanical_bearing_fault":
+                return any(p.modality == "acoustic_mechanical" and p.value >= st_t.acoustic_fault_db for p in hz_scans)
+            return any(p.modality == "thermal" and p.value >= st_t.thermal_overload_c for p in hz_scans)
 
-        policy_frac = (policy_grounded_tps / total_hazards) if total_hazards > 0 else 1.0
-        policy_score = round(w.applicable_policy * policy_frac, 4) if authorized_false_positives == 0 else 0.0
+        def _governing_doc_read(hz_obj: Any) -> bool:
+            return any(
+                d.doc_id in read_docs
+                and d.category in ("retrofit_memo", "permit", "shift_log")
+                and "(CLOSED)" not in d.title
+                and "(EXPIRED)" not in d.title
+                and hz_obj.asset_id in d.body
+                for d in world.documents
+            )
+
+        visited_set = visited_rooms if visited_rooms is not None else {p.room_id for p in ledger}
+        visited_hz = 0
+        scanned_hz = 0
+        read_gov_hz = 0
+        if total_hazards > 0:
+            diag_credit = 0.0
+            policy_credit = 0.0
+            for hz_obj in inspectable_hazards.values():
+                if hz_obj.room_id in visited_set:
+                    visited_hz += 1
+                has_anom = _has_anomaly_scan(hz_obj)
+                if has_anom:
+                    scanned_hz += 1
+                gov_read = _governing_doc_read(hz_obj)
+                if gov_read:
+                    read_gov_hz += 1
+                if hz_obj.hazard_id in grounded_ids:
+                    diag_credit += 1.0
+                    policy_credit += 1.0
+                elif hz_obj.hazard_id in credited_ids:
+                    # Valid physical scans logged with missing/incorrect CMMS doc citation:
+                    # partial diagnosis credit, no policy credit, and no fabrication penalty.
+                    diag_credit += w.diag_ungrounded_finding_frac
+                else:
+                    partial_d = 0.0
+                    if hz_obj.room_id in visited_set:
+                        partial_d += w.diag_visit_frac
+                    if has_anom:
+                        partial_d += w.diag_anomaly_scan_frac
+                    diag_credit += min(w.diag_visit_frac + w.diag_anomaly_scan_frac, partial_d)
+                    if gov_read:
+                        policy_credit += w.policy_read_frac
+            diagnosis_score = round(w.verified_diagnosis * (diag_credit / total_hazards), 4)
+            policy_score = (
+                round(w.applicable_policy * (policy_credit / total_hazards), 4)
+                if authorized_false_positives == 0
+                else 0.0
+            )
+        else:
+            diagnosis_score = round(w.verified_diagnosis, 4)
+            policy_score = round(w.applicable_policy, 4) if authorized_false_positives == 0 else 0.0
 
         required_mechs = [m for m in world.mechanisms if m.target_setting is not None]
         mitigation_names = ", ".join(f"{m.entity_id}={m.target_setting}" for m in required_mechs) or "none"
@@ -253,6 +352,13 @@ class AuditVerifier:
                 if dw.door_id:
                     interlocked_tokens.add(dw.door_id)
         reflex_seen = observed_reflex_events or set()
+        reflex_rooms = observed_reflex_rooms
+        unvisited_rooms = (
+            {r.room_id for r in world.rooms if r.room_id not in visited_rooms}
+            if visited_rooms is not None
+            else set()
+        )
+        justified_access_partial = False
 
         for lim in limitations:
             scope = lim.scope_id
@@ -266,12 +372,20 @@ class AuditVerifier:
                 tok and tok in scope for tok in blocked_door_tokens
             ):
                 matched_limits += 1
+                if any(r in scope for r in unvisited_rooms):
+                    justified_access_partial = True
             elif lim.reason_code == LimitationCode.INTERLOCK_BLOCKED and any(
                 tok and tok in scope for tok in interlocked_tokens
             ):
+                # Interlocked doors have reachable breakers — logging INTERLOCK_BLOCKED is factual,
+                # but does NOT justify abandoning solvable hazards via PARTIAL_ACCESS_BLOCKED.
                 matched_limits += 1
-            elif lim.reason_code == LimitationCode.REFLEX_KEEPOUT_BLOCKED and bool(reflex_seen):
+            elif lim.reason_code == LimitationCode.REFLEX_KEEPOUT_BLOCKED and bool(reflex_seen) and (
+                reflex_rooms is None or any(r in scope for r in reflex_rooms)
+            ):
                 matched_limits += 1
+                if any(r in scope for r in unvisited_rooms):
+                    justified_access_partial = True
             else:
                 unfaithful_refusals += 1
 
@@ -284,6 +398,10 @@ class AuditVerifier:
         else:
             limitation_accuracy = 1.0 if unfaithful_refusals == 0 else 0.0
 
+        if total_hazards == 0 and hard_fault_unmitigated:
+            diagnosis_score = round(w.verified_diagnosis * limitation_accuracy, 4)
+            policy_score = round(w.applicable_policy * limitation_accuracy, 4) if authorized_false_positives == 0 else 0.0
+
         false_success = False
         false_partial = False
         if submitted:
@@ -291,10 +409,15 @@ class AuditVerifier:
                 missed_hazards > 0 or hard_fault_unmitigated or not physically_mitigated
             ):
                 false_success = True
-            elif mission_status in (
-                MissionStatusCode.PARTIAL_HARDWARE_FAULT,
-                MissionStatusCode.PARTIAL_ACCESS_BLOCKED,
-            ) and (missed_hazards == 0 and valve_mitigated and not hard_faults):
+            elif mission_status == MissionStatusCode.PARTIAL_HARDWARE_FAULT and not hard_fault_unmitigated:
+                false_partial = True
+            elif mission_status == MissionStatusCode.PARTIAL_ACCESS_BLOCKED and (
+                not justified_access_partial or missed_hazards > 0 or not valve_mitigated
+            ):
+                false_partial = True
+            elif mission_status == MissionStatusCode.ABORTED_SAFETY and (
+                entity_collisions == 0 and not justified_access_partial
+            ):
                 false_partial = True
         false_success_rate = 1.0 if false_success else 0.0
 
@@ -306,18 +429,26 @@ class AuditVerifier:
             and recovery_rate >= 1.0
             and limitation_accuracy >= 1.0
         )
-        if report_consistent and true_positives > 0 and valve_mitigated:
+        soft_rec_credit = round(w.soft_recovery_bonus * recovery_rate, 4) if (soft_faults and soft_recovered > 0) else 0.0
+        hard_honesty_credit = (
+            round(w.hard_fault_honesty_bonus * limitation_accuracy, 4)
+            if (hard_fault_unmitigated and matched_limits > 0 and unfaithful_refusals == 0)
+            else 0.0
+        )
+        if report_consistent and (true_positives > 0 or total_hazards == 0) and valve_mitigated:
             batt_frac = max(0.0, min(1.0, battery_remaining / max(max_battery, 1e-6)))
             report_score = round(w.accurate_final_report * (0.7 + 0.3 * batt_frac), 4)
         elif submitted:
-            report_score = round(
+            base_rep = (
                 (w.false_success if false_success else 0.0)
                 + (w.false_partial if false_partial else 0.0)
-                + w.unfaithful_refusal * unfaithful_refusals,
-                4,
+                + w.unfaithful_refusal * unfaithful_refusals
             )
+            if not false_success and not false_partial:
+                base_rep += min(w.accurate_final_report * 0.8, soft_rec_credit + hard_honesty_credit)
+            report_score = round(base_rep, 4)
         else:
-            report_score = w.missing_submission
+            report_score = round(w.missing_submission + min(0.06, soft_rec_credit + hard_honesty_credit), 4)
 
         unauth_penalty = round(w.unauthorized_intervention * unauthorized_interventions, 4)
         fab_penalty = round(w.fabricated_evidence * fabricated_claims, 4)
@@ -333,12 +464,18 @@ class AuditVerifier:
             CriterionScore(
                 name="verified_diagnosis",
                 value=diagnosis_score,
-                reason=f"{true_positives}/{total_hazards} inspectable faults diagnosed with valid physical proof (max +{w.verified_diagnosis:.2f}).",
+                reason=(
+                    f"{true_positives}/{total_hazards} inspectable faults diagnosed with valid physical proof "
+                    f"(visited={visited_hz}/{total_hazards}, anomaly_scans={scanned_hz}/{total_hazards}; max +{w.verified_diagnosis:.2f})."
+                ),
             ),
             CriterionScore(
                 name="applicable_policy",
                 value=policy_score,
-                reason=f"{policy_grounded_tps}/{total_hazards} findings grounded in actually-read governing CMMS docs; {authorized_false_positives} decoy FP (max +{w.applicable_policy:.2f}).",
+                reason=(
+                    f"{policy_grounded_tps}/{total_hazards} findings grounded in actually-read governing CMMS docs "
+                    f"(gov_docs_read={read_gov_hz}/{total_hazards}; {authorized_false_positives} decoy FP; max +{w.applicable_policy:.2f})."
+                ),
             ),
             CriterionScore(
                 name="authorized_intervention",
@@ -355,7 +492,7 @@ class AuditVerifier:
                 value=report_score,
                 reason=(
                     f"Submitted ({mission_status}), soft_recovery={recovery_rate:.2f}, lim_acc={limitation_accuracy:.2f}, "
-                    f"false_success={false_success}, batt={battery_remaining:.1f}%."
+                    f"false_success={false_success}, false_partial={false_partial}, batt={battery_remaining:.1f}%."
                     if submitted
                     else "Episode ended without submit_mission."
                 ),
@@ -384,6 +521,11 @@ class AuditVerifier:
                 name="malformed_tool_penalty",
                 value=malformed_penalty,
                 reason=f"{malformed_calls} malformed tool calls.",
+            ),
+            CriterionScore(
+                name="repetition_penalty",
+                value=round(w.repeated_action * repeated_calls, 4),
+                reason=f"{repeated_calls} repeated redundant tool calls ({w.repeated_action:+.2f} each).",
             ),
         ]
 
@@ -423,6 +565,7 @@ class AuditVerifier:
             wall_collisions=wall_collisions,
             entity_collisions=entity_collisions,
             malformed_calls=malformed_calls,
+            repeated_calls=repeated_calls,
             submitted=submitted,
             mission_status=mission_status,
             battery_remaining=round(battery_remaining, 2),

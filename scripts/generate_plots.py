@@ -35,11 +35,20 @@ plt.rcParams.update(
 
 
 def _load_eval_rows(path: Path) -> list[dict[str, Any]]:
-    return [
-        rec
-        for rec in iter_jsonl(path)
-        if "tier" in rec and "seed" in rec and "error" not in rec
-    ]
+    rows = list(iter_jsonl(path))
+    ep_steps: dict[tuple[str, int], list[dict[str, Any]]] = defaultdict(list)
+    for rec in rows:
+        if rec.get("event") == "ep_step" and "seed" in rec:
+            ep_steps[(str(rec.get("preset", rec.get("tier", ""))), int(rec["seed"]))].append(rec)
+    out: list[dict[str, Any]] = []
+    for rec in rows:
+        if rec.get("event") is None and "seed" in rec and "error" not in rec:
+            if "turns" not in rec:
+                k = (str(rec.get("preset", rec.get("tier", ""))), int(rec["seed"]))
+                if k in ep_steps:
+                    rec = {**rec, "turns": ep_steps[k]}
+            out.append(rec)
+    return out
 
 
 def _load_single_turns(path: Path) -> list[dict[str, Any]]:

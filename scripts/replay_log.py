@@ -17,7 +17,14 @@ from rich.table import Table
 
 from fieldaudit import EnvConfig, FieldAuditEnv, configure_logging
 from fieldaudit.logging import console, read_jsonl
-from fieldaudit.sim.hud import ViewerHUDState, build_hud_texts, update_scene_overlays
+from fieldaudit.sim.hud import (
+    ViewerHUDState,
+    build_hud_texts,
+    init_viewer_camera,
+    make_viewer_step_callback,
+    update_scene_overlays,
+)
+from fieldaudit.tool_contracts import clip_text
 
 
 @dataclass
@@ -33,6 +40,8 @@ class ReplayEpisode:
     turns: list[dict[str, Any]]
     logged_reward: float | None = None
     logged_pass: bool | None = None
+    factors: dict[str, Any] | None = None
+    counterfactual_variant: int = 0
 
 
 def load_replay_episodes(path: Path) -> list[ReplayEpisode]:
@@ -83,41 +92,72 @@ def load_replay_episodes(path: Path) -> list[ReplayEpisode]:
             )
         ]
 
+    ep_steps_by_key: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    for rec in lines:
+        if rec.get("event") == "ep_step" and "seed" in rec:
+            k = (str(rec.get("preset", rec.get("tier", ""))), int(rec["seed"]))
+            if int(rec.get("step", 0)) == 1 and k in ep_steps_by_key:
+                ep_steps_by_key[k] = [rec]
+            else:
+                ep_steps_by_key.setdefault(k, []).append(rec)
+
     episodes: list[ReplayEpisode] = []
     idx = 0
     for rec in lines:
-        if rec.get("event") is not None or "tier" not in rec or "seed" not in rec or "error" in rec:
+        if rec.get("event") is not None or "seed" not in rec or "error" in rec:
             continue
         idx += 1
-        turns = list(rec.get("turns") or [])
+        k = (str(rec.get("preset", rec.get("tier", ""))), int(rec["seed"]))
+        turns = list(ep_steps_by_key.get(k) or rec.get("turns") or [])
         if not turns or not all(isinstance(t.get("action"), dict) for t in turns):
             continue
         llm = rec.get("llm") or {}
+        tier_val = int(rec.get("tier", 0))
+        prefix = str(rec.get("preset") or f"T{tier_val}")
         episodes.append(
             ReplayEpisode(
                 source_file=path,
                 ep_index=idx,
-                label=f"T{rec['tier']}_s{int(rec['seed']):02d}_{rec['task_family']}",
+                label=f"{prefix}_s{int(rec['seed']):02d}_{rec['task_family']}",
                 model=str(llm.get("model", "unknown")),
-                tier=int(rec["tier"]),
+                tier=tier_val,
                 seed=int(rec["seed"]),
                 task_family=str(rec["task_family"]),
                 max_steps=max(60, int(rec.get("steps", len(turns))) + 5),
                 turns=turns,
                 logged_reward=rec.get("full_reward"),
                 logged_pass=rec.get("core_pass"),
+                factors=rec.get("factors") if isinstance(rec.get("factors"), dict) else (
+                    turns[0].get("factors") if isinstance(turns[0].get("factors"), dict) else None
+                ),
+                counterfactual_variant=int(rec.get("counterfactual_variant", turns[0].get("counterfactual_variant", 0)) or 0),
             )
         )
     return episodes
 
 
 def _prepare_env_and_steps(ep: ReplayEpisode) -> tuple[FieldAuditEnv, Any, list[tuple[dict[str, Any], dict[str, Any]]]]:
-    cfg = EnvConfig.for_tier(
-        ep.tier,  # type: ignore[arg-type]
-        task_family=ep.task_family,  # type: ignore[arg-type]
+    cfg_kwargs: dict[str, Any] = dict(
+        task_family=ep.task_family,
         max_steps=max(ep.max_steps, 120),
         debug_markers=True,
+        counterfactual_variant=int(ep.counterfactual_variant or 0),
     )
+    if isinstance(ep.factors, dict):
+        for k in (
+            "map_knowledge",
+            "facility_size",
+            "battery",
+            "sensor_fault_probability",
+            "mission_deadline",
+            "inspection_targets",
+            "document_noise",
+            "traffic_density",
+            "layout_style",
+        ):
+            if k in ep.factors:
+                cfg_kwargs[k] = ep.factors[k]
+    cfg = EnvConfig(**cfg_kwargs)
     env = FieldAuditEnv(config=cfg)
     obs0, _ = env.reset(seed=ep.seed)
     steps = [(t["action"], t) for t in ep.turns if isinstance(t.get("action"), dict)]
@@ -164,28 +204,8 @@ def replay_interactive(
     with mujoco.viewer.launch_passive(
         env.model, env.data, show_left_ui=False, show_right_ui=False
     ) as viewer:
-        viewer.cam.lookat[:] = [cx, cy, 0.2]
-        viewer.cam.distance = max(13.0, span * 1.25)
-        viewer.cam.azimuth = 90.0
-        viewer.cam.elevation = -56.0
-        update_scene_overlays(viewer.user_scn, env, hud)
-        viewer.set_texts(build_hud_texts(env, obs, hud))
-        viewer.sync()
-
-        def on_phys(_m: mujoco.MjModel, _d: mujoco.MjData) -> None:
-            t0 = time.perf_counter()
-            if viewer.is_running():
-                if env.controller is not None:
-                    p = env.controller.get_pose()
-                    hud.record_robot_pos(p.x, p.y)
-                with viewer.lock():
-                    update_scene_overlays(viewer.user_scn, env, hud)
-                viewer.sync()
-            rem = dt_ctrl - (time.perf_counter() - t0)
-            if rem > 0:
-                time.sleep(rem)
-
-        env.set_step_callback(on_phys)
+        init_viewer_camera(viewer, env, obs, hud)
+        env.set_step_callback(make_viewer_step_callback(viewer, env, hud, dt_ctrl))
         try:
             for idx, (act, meta) in enumerate(steps, 1):
                 if not viewer.is_running():
@@ -214,12 +234,12 @@ def replay_interactive(
                     f"Batt {obs.battery:5.1f}% @ {obs.pose.room_id} | {badge} [magenta]{tool}[/magenta]"
                 )
                 if thought:
-                    console.print(f"  [dim italic]{thought[:140]}[/dim italic]")
+                    console.print(f"  [dim italic]{clip_text(thought, 140)}[/dim italic]")
                 with viewer.lock():
                     update_scene_overlays(viewer.user_scn, env, hud)
                 viewer.set_texts(build_hud_texts(env, obs, hud, breakdown=final_bd))
                 viewer.sync()
-                if tool not in ("navigate_to", "wait", "dock_and_charge", "operate_mechanism", "request_door_access"):
+                if tool not in ("navigate_to", "wait", "dock_and_charge", "operate_mechanism"):
                     time.sleep(0.25 / max(speed, 0.1))
                 if term or trunc:
                     break
@@ -288,7 +308,7 @@ def replay_to_mp4(ep: ReplayEpisode, out_path: Path, fps: int = 24, speed: float
                 hud.nav_target = (float(act["x"]), float(act["y"]))
             obs, _rew, term, trunc, _info = env.step(json.dumps(act, sort_keys=True))
             hud.record_step(obs, act, thought=str(meta.get("thought", "")))
-            if act.get("tool") not in ("navigate_to", "wait", "dock_and_charge", "operate_mechanism", "request_door_access"):
+            if act.get("tool") not in ("navigate_to", "wait", "dock_and_charge", "operate_mechanism"):
                 grab()
             if term or trunc:
                 break
@@ -370,7 +390,7 @@ def follow_live_eval(
         tgt_fam = str(first["task_family"])
         max_steps = int(first.get("max_steps", 60))
 
-        cfg = EnvConfig.for_tier(tgt_tier, task_family=tgt_fam, max_steps=max(max_steps, 120), debug_markers=True)  # type: ignore[arg-type]
+        cfg = EnvConfig(task_family=tgt_fam, max_steps=max(max_steps, 120), debug_markers=True)  # type: ignore[arg-type]
         env = FieldAuditEnv(config=cfg)
         obs, _ = env.reset(seed=tgt_seed)
         assert env.model is not None and env.data is not None and env.world is not None
@@ -385,30 +405,10 @@ def follow_live_eval(
         final_bd = None
 
         with mujoco.viewer.launch_passive(
-        env.model, env.data, show_left_ui=False, show_right_ui=False
-    ) as viewer:
-            viewer.cam.lookat[:] = [cx, cy, 0.2]
-            viewer.cam.distance = max(13.0, span * 1.25)
-            viewer.cam.azimuth = 90.0
-            viewer.cam.elevation = -56.0
-            update_scene_overlays(viewer.user_scn, env, hud)
-            viewer.set_texts(build_hud_texts(env, obs, hud))
-            viewer.sync()
-
-            def on_phys(_m: mujoco.MjModel, _d: mujoco.MjData) -> None:
-                t0 = time.perf_counter()
-                if viewer.is_running():
-                    if env.controller is not None:
-                        p = env.controller.get_pose()
-                        hud.record_robot_pos(p.x, p.y)
-                    with viewer.lock():
-                        update_scene_overlays(viewer.user_scn, env, hud)
-                    viewer.sync()
-                rem = dt_ctrl - (time.perf_counter() - t0)
-                if rem > 0:
-                    time.sleep(rem)
-
-            env.set_step_callback(on_phys)
+            env.model, env.data, show_left_ui=False, show_right_ui=False
+        ) as viewer:
+            init_viewer_camera(viewer, env, obs, hud)
+            env.set_step_callback(make_viewer_step_callback(viewer, env, hud, dt_ctrl))
             try:
                 while viewer.is_running():
                     recs = _read_records()

@@ -12,43 +12,18 @@ from typing import Any
 from rich.panel import Panel
 from rich.table import Table
 
+from fieldaudit.agents.context import add_compaction_args, policy_from_args
 from fieldaudit import AuditBreakdown, EnvConfig, FieldAuditEnv, LLMAgent, LLMProvider, configure_logging
 from fieldaudit.constants import TaskFamilyName
 from fieldaudit.logging import console
-from fieldaudit.sim.hud import ViewerHUDState, build_hud_texts, update_scene_overlays
-
-
-def _short_result(tool: str, ok: bool, res: dict[str, Any]) -> str:
-    if not ok:
-        return f"ERR: {res.get('error') or res.get('status') or res.get('fault_code') or res.get('reflex_event')}"
-    if tool == "navigate_to":
-        return f"{res.get('status')} d={res.get('distance_remaining')}m wall={res.get('wall_collisions')} ent={res.get('entity_collisions')}"
-    if tool == "search_records":
-        return f"hits={[h['doc_id'] for h in res.get('hits', [])]}"
-    if tool == "read_record":
-        return f"{res.get('doc_id')}: {res.get('title')}"
-    if tool == "scan_thermal":
-        return f"{res.get('temperature')}°{res.get('unit')} fresh={res.get('fresh')}"
-    if tool == "sample_gas":
-        return f"{res.get('gas_ppm')}ppm fresh={res.get('fresh')}"
-    if tool == "scan_acoustic":
-        return f"{res.get('peak_db')}dB {res.get('dominant_band_khz')} (SNR {res.get('signal_to_noise_db')}dB)"
-    if tool == "inspect_visual":
-        return f"lux={res.get('lux')} objs={[o['label'] for o in res.get('objects', [])]}"
-    if tool == "scan_lidar":
-        return f"obs={len(res.get('obstacles', []))} fix={len(res.get('fixtures', []))} mov={len(res.get('moving_entities', []))} warn={len(res.get('warnings', []))}"
-    if tool == "operate_mechanism":
-        return f"{res.get('entity_id')} -> {res.get('new_state', res.get('setting', res.get('displacement_m')))}"
-    if tool == "log_inspection_finding":
-        return f"proof_valid={res.get('physical_proof_valid')} ({res.get('proof_detail')})"
-    if tool == "run_diagnostics":
-        faults = {k: v["fault_code"] for k, v in res.get("subsystems", {}).items() if v.get("fault_code")}
-        return f"faults={faults or 'none'}"
-    if tool == "recover_subsystem":
-        return str(res.get("status"))
-    if tool == "query_comms":
-        return str(res.get("reply", ""))[:95]
-    return str(res)[:100]
+from fieldaudit.sim.hud import (
+    ViewerHUDState,
+    build_hud_texts,
+    init_viewer_camera,
+    make_viewer_step_callback,
+    update_scene_overlays,
+)
+from fieldaudit.tool_contracts import clip_text, format_tool_result_brief
 
 
 def _render_final_tables(bd: AuditBreakdown, llm_stats: dict[str, Any], wall_s: float, log_path: Path) -> None:
@@ -104,7 +79,16 @@ def main() -> int:
         help="Task family to run.",
     )
     parser.add_argument("--seed", type=int, default=42, help="Episode seed.")
-    parser.add_argument("--tier", type=int, choices=(1, 2, 3), default=2, help="Difficulty tier.")
+    parser.add_argument("--map-knowledge", choices=("full", "partial", "unmapped"), default="full")
+    parser.add_argument("--facility-size", type=int, default=8)
+    parser.add_argument("--battery", type=float, default=95.0)
+    parser.add_argument("--sensor-fault-prob", type=float, default=0.35)
+    parser.add_argument("--mission-deadline", type=float, default=300.0)
+    parser.add_argument("--inspection-targets", type=int, default=2)
+    parser.add_argument("--document-noise", type=float, default=0.35)
+    parser.add_argument("--traffic-density", type=float, default=0.50)
+    parser.add_argument("--randomize-factors", action="store_true")
+    add_compaction_args(parser)
     parser.add_argument("--max-steps", type=int, default=55, help="Max environment steps.")
     parser.add_argument("--explicit-cache", action="store_true", help="Attempt explicit Gemini cached_content creation.")
     parser.add_argument("--watch", action="store_true", help="Open live 3D MuJoCo viewer while the LLM runs.")
@@ -114,12 +98,29 @@ def main() -> int:
     args = parser.parse_args()
 
     configure_logging(args.log_level)
-    cfg = EnvConfig.for_tier(args.tier, task_family=args.task, max_steps=args.max_steps)
+    cfg = EnvConfig(
+        task_family=args.task,  # type: ignore[arg-type]
+        max_steps=args.max_steps,
+        map_knowledge=args.map_knowledge,  # type: ignore[arg-type]
+        facility_size=args.facility_size,
+        battery=args.battery,
+        sensor_fault_probability=args.sensor_fault_prob,
+        mission_deadline=args.mission_deadline,
+        inspection_targets=args.inspection_targets,
+        document_noise=args.document_noise,
+        traffic_density=args.traffic_density,
+        randomize_factors=args.randomize_factors,
+    )
     env = FieldAuditEnv(config=cfg)
     obs, _ = env.reset(seed=args.seed)
     assert env.world is not None
 
-    agent = LLMAgent(provider=args.provider, model=args.model, explicit_cache=args.explicit_cache)
+    agent = LLMAgent(
+        provider=args.provider,
+        model=args.model,
+        explicit_cache=args.explicit_cache,
+        context_policy=policy_from_args(args),
+    )
 
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     log_dir = Path(args.log_dir)
@@ -136,7 +137,7 @@ def main() -> int:
         Panel.fit(
             f"[bold cyan]FieldAudit-RL Live LLM Run ({agent.provider.value.upper()})[/bold cyan]\n"
             f"Model: [bold]{agent.model}[/bold] | Cache: [bold]{agent.cache_mode}[/bold]\n"
-            f"Task: [bold green]{env.world.task_family}[/bold green] | Tier {args.tier} | Seed {args.seed} | Max steps {cfg.max_steps}\n"
+            f"Task: [bold green]{env.world.task_family}[/bold green] | Seed {args.seed} | {env.config.map_knowledge} ({len(env.world.rooms)} bays) | Batt {env.config.battery:.0f} | DL {env.config.mission_deadline:.0f}s\n"
             f"Hidden Truth (eval log): [yellow]{hz_debug}[/yellow] | Faults: [magenta]{faults_debug}[/magenta]\n"
             f"JSONL Log: [cyan]{log_path}[/cyan]",
             border_style="cyan",
@@ -156,32 +157,9 @@ def main() -> int:
         viewer = mujoco.viewer.launch_passive(
             env.model, env.data, show_left_ui=False, show_right_ui=False
         )
-        min_x, max_x, min_y, max_y = env.world.bounds
-        cx, cy = 0.5 * (min_x + max_x), 0.5 * (min_y + max_y)
-        span = max(max_x - min_x, max_y - min_y)
-        viewer.cam.lookat[:] = [cx, cy, 0.2]
-        viewer.cam.distance = max(13.0, span * 1.25)
-        viewer.cam.azimuth = 90.0
-        viewer.cam.elevation = -56.0
         dt_ctrl = (env.config.physics_timestep * env.config.nstep) / max(args.speed, 0.1)
-        update_scene_overlays(viewer.user_scn, env, hud)
-        viewer.set_texts(build_hud_texts(env, obs, hud))
-        viewer.sync()
-
-        def _on_phys(_m: Any, _d: Any) -> None:
-            t0 = time.perf_counter()
-            if viewer is not None and viewer.is_running():
-                if env.controller is not None:
-                    p = env.controller.get_pose()
-                    hud.record_robot_pos(p.x, p.y)
-                with viewer.lock():
-                    update_scene_overlays(viewer.user_scn, env, hud)
-                viewer.sync()
-            rem = dt_ctrl - (time.perf_counter() - t0)
-            if rem > 0:
-                time.sleep(rem)
-
-        env.set_step_callback(_on_phys)
+        init_viewer_camera(viewer, env, obs, hud)
+        env.set_step_callback(make_viewer_step_callback(viewer, env, hud, dt_ctrl))
 
     with log_path.open("w", encoding="utf-8") as log_fh:
         log_fh.write(
@@ -193,9 +171,9 @@ def main() -> int:
                     "model": agent.model,
                     "cache_mode": agent.cache_mode,
                     "seed": args.seed,
-                    "tier": args.tier,
+                    "factors": dict(env.world.factors),
                     "task_family": env.world.task_family,
-                    "config": cfg.model_dump(),
+                    "config": env.config.model_dump(),
                     "ground_truth_hazards": [
                         {"asset_id": h.asset_id, "room_id": h.room_id, "fault_code": h.fault_code, "is_decoy": h.is_authorized}
                         for h in env.world.hazards
@@ -238,16 +216,21 @@ def main() -> int:
 
                 tool_name = str(tele.action.get("tool", "invalid"))
                 ok_badge = "[green]OK[/green]" if obs.last_tool_ok else "[yellow]WARN[/yellow]"
+                compact_badge = (
+                    f" [bold yellow][COMPACTED {tele.compacted_turns}t -> total {tele.compacted_total}][/bold yellow]"
+                    if tele.compacted_turns > 0
+                    else ""
+                )
                 console.print(
                     f"[bold]Step {obs.step:02d}/{obs.max_steps}[/bold] "
                     f"[dim]{tele.latency_ms:5.0f}ms[/dim] | "
                     f"tok={tele.prompt_tokens:,} ([green]cache {tele.cache_hit_rate * 100:4.1f}%[/green]) | "
                     f"[cyan]${tele.cum_cost_usd:.5f}[/cyan] | "
                     f"Batt {obs.battery:5.1f}% @ {obs.pose.room_id} | "
-                    f"{ok_badge} [magenta]{tool_name}[/magenta] -> {_short_result(tool_name, obs.last_tool_ok, obs.last_tool_result)}"
+                    f"{ok_badge} [magenta]{tool_name}[/magenta]{compact_badge} -> {format_tool_result_brief(tool_name, obs.last_tool_ok, obs.last_tool_result, max_len=100)}"
                 )
                 if tele.thought:
-                    console.print(f"  [dim italic]thought: {tele.thought[:180]}[/dim italic]")
+                    console.print(f"  [dim italic]thought: {clip_text(tele.thought, 180)}[/dim italic]")
 
                 log_fh.write(
                     json.dumps(

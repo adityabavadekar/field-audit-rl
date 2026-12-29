@@ -1,0 +1,67 @@
+format,order,scenario,input_tokens,legal_prefix,first_result,reported_minutes,reported_battery,optimum_minutes
+edges,forward,BP,469,9,closed,68,5,64
+edges,forward,IJ,472,2,invalid recharge,63,4,65
+edges,forward,base,467,14,no directed,66,6,63
+edges,reverse,BP,464,9,closed,69,4,64
+edges,reverse,IJ,467,19,no directed,66,6,65
+edges,reverse,base,462,25,no directed,69,4,63
+grid,forward,BP,410,20,battery exhausted,67,6,64
+grid,forward,IJ,413,19,closed,55,12,65
+grid,forward,base,408,5,no directed,66,6,63
+grid,reverse,BP,410,10,no directed,68,8,64
+grid,reverse,IJ,413,13,battery exhausted,68,5,65
+grid,reverse,base,408,7,invalid recharge,63,6,63
+grid+neighbors,forward,BP,785,2,invalid recharge,48,19,64
+grid+neighbors,forward,IJ,788,2,no directed,68,8,65
+grid+neighbors,forward,base,783,2,no directed,69,4,63
+grid+neighbors,reverse,BP,785,7,S-X interlock,68,6,64
+grid+neighbors,reverse,IJ,788,7,S-X interlock,63,6,65
+grid+neighbors,reverse,base,783,5,invalid recharge,68,15,63
+matrix,forward,BP,1789,22,no directed,68,5,64
+matrix,forward,IJ,1792,22,S-X interlock,68,5,65
+matrix,forward,base,1786,5,invalid recharge,68,5,63
+matrix,reverse,BP,1789,0,closed,68,15,64
+matrix,reverse,IJ,1792,0,closed,66,8,65
+matrix,reverse,base,1786,0,closed,68,5,63
+neighbors,forward,BP,568,2,invalid recharge,66,8,64
+neighbors,forward,IJ,571,2,invalid recharge,66,8,65
+neighbors,forward,base,566,2,invalid recharge,68,8,63
+neighbors,reverse,BP,568,9,S-X interlock,68,8,64
+neighbors,reverse,IJ,571,9,S-X interlock,68,5,65
+neighbors,reverse,base,566,2,invalid recharge,68,4,63
+rooms,forward,BP,3530,2,invalid recharge,44,8,64
+rooms,forward,IJ,3533,10,no directed,66,8,65
+rooms,forward,base,3528,2,invalid recharge,68,8,63
+rooms,reverse,BP,3530,2,invalid recharge,66,8,64
+rooms,reverse,IJ,3533,2,invalid recharge,68,4,65
+rooms,reverse,base,3528,2,no directed,68,5,63
+rooms-compact,forward,BP,812,2,invalid recharge,68,8,64
+rooms-compact,forward,IJ,816,2,invalid recharge,68,8,65
+rooms-compact,forward,base,807,2,invalid recharge,66,8,63
+rooms-compact,reverse,BP,810,16,battery exhausted,68,5,64
+rooms-compact,reverse,IJ,815,1,no directed,68,12,65
+rooms-compact,reverse,base,806,2,invalid recharge,68,15,63
+semantic,forward,BP,3450,21,battery exhausted,66,8,64
+semantic,forward,IJ,3454,12,battery exhausted,66,6,65
+semantic,forward,base,3445,2,invalid recharge,55,15,63
+semantic,reverse,BP,3450,4,invalid recharge,68,4,64
+semantic,reverse,IJ,3454,4,invalid recharge,68,6,65
+semantic,reverse,base,3445,4,invalid recharge,52,11,63
+semantic-compact,forward,BP,967,2,invalid recharge,59,6,64
+semantic-compact,forward,IJ,972,2,invalid recharge,66,6,65
+semantic-compact,forward,base,959,2,invalid recharge,68,5,63
+semantic-compact,reverse,BP,965,4,invalid recharge,47,23,64
+semantic-compact,reverse,IJ,971,6,invalid recharge,68,6,65
+semantic-compact,reverse,base,958,12,no directed,63,19,63
+sparse,forward,BP,765,22,battery exhausted,88,6,64
+sparse,forward,IJ,768,22,battery exhausted,66,8,65
+sparse,forward,base,762,9,S-X interlock,68,4,63
+sparse,reverse,BP,765,19,battery exhausted,68,6,64
+sparse,reverse,IJ,768,20,closed,66,15,65
+sparse,reverse,base,762,9,no directed,59,8,63
+triples,forward,BP,1127,7,S-X interlock,68,6,64
+triples,forward,IJ,1130,21,valid,48,28,65
+triples,forward,base,1124,20,battery exhausted,66,11,63
+triples,reverse,BP,1127,6,invalid recharge,68,4,64
+triples,reverse,IJ,1130,9,S-X interlock,68,10,65
+triples,reverse,base,1124,16,battery exhausted,68,15,63

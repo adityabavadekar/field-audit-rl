@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import math
+
 import networkx as nx
 import numpy as np
 
 from fieldaudit.logging import get_logger
 from fieldaudit.schemas import TASK_FAMILIES, EnvConfig
+from fieldaudit.world.layout_gen import generate_complex_layout
 from fieldaudit.world.types import (
     ChargingDock,
     DebrisBlock,
@@ -15,6 +18,7 @@ from fieldaudit.world.types import (
     DynamicEntityConfig,
     FacilityMechanism,
     FacilityWorld,
+    FloorSurface,
     Hazard,
     Room,
     SensorFaultSpec,
@@ -33,8 +37,14 @@ _BAY_NAMES = [
     "Corridor C - AGV Lane East",
     "Bay 6 - Utility Manifold & Switchgear",
     "Bay 7 - East Equipment Vault",
-    "Bay 8 - Auxiliary Storage",
-    "Bay 9 - Exhaust Manifold",
+    "Bay 8 - North Chiller Annex",
+    "Bay 9 - North Exhaust Manifold",
+    "Bay 10 - North Compressor Deck",
+    "Bay 11 - North Filtration Bay",
+    "Corridor C - AGV Lane Far-East",
+    "Bay 13 - East Switchgear Annex",
+    "Bay 14 - North Receiving Bay",
+    "Bay 15 - Far-East Utility Alcove",
 ]
 
 
@@ -61,10 +71,20 @@ def _build_warehouse_layout(
         (2, 0),
         (3, 0),
     ]
+    extra_cells = [
+        (0, 2),
+        (1, 2),
+        (2, 2),
+        (3, 2),
+        (4, 1),
+        (4, 0),
+        (4, 2),
+        (5, 1),
+    ]
     if n_rooms < len(base_cells):
         base_cells = base_cells[:n_rooms]
     elif n_rooms > len(base_cells):
-        base_cells.extend([(2, 2), (3, 2)][: n_rooms - len(base_cells)])
+        base_cells.extend(extra_cells[: n_rooms - len(base_cells)])
 
     flip_y = -1 if int(rng.integers(0, 2)) == 1 else 1
     cells = [(gx, gy * flip_y) for gx, gy in base_cells]
@@ -94,6 +114,9 @@ def _build_warehouse_layout(
             below = cell_to_id.get((gx, flip_y))
             if below:
                 g.add_edge(rid, below)
+            right_nb = cell_to_id.get((gx + 1, gy))
+            if right_nb and float(rng.random()) < 0.65:
+                g.add_edge(rid, right_nb)
 
     if task_family == "lockout_interlock_cascade":
         if "R1" in g and "R6" in g:
@@ -107,6 +130,9 @@ def _build_warehouse_layout(
         for u, v in (("R1", "R6"), ("R6", "R7")):
             if u in g and v in g and float(rng.random()) < 0.70:
                 g.add_edge(u, v)
+
+    if "R7" in g and "R13" in g and float(rng.random()) < 0.65:
+        g.add_edge("R7", "R13")
 
     return cells, g, cell_to_id, agv_ids
 
@@ -182,8 +208,11 @@ def _build_walls_and_doorways(
                 if has_door:
                     is_motorized = False
                     did: str | None = None
-                    if not motorized_assigned and vault_id in pair and (
-                        room_map[pair[0]].is_agv_lane or room_map[pair[1]].is_agv_lane
+                    if (
+                        interlock_entity is not None
+                        and not motorized_assigned
+                        and vault_id in pair
+                        and (room_map[pair[0]].is_agv_lane or room_map[pair[1]].is_agv_lane)
                     ):
                         is_motorized = True
                         motorized_assigned = True
@@ -214,13 +243,15 @@ def _generate_documents(
     mechanisms: list[FacilityMechanism],
     debris: list[DebrisBlock],
     dock_id: str,
-    door_id: str,
+    door_id: str | None,
     vault_room: Room,
     active_permit_code: str,
     expired_permit_code: str,
     ecn_code: str,
     san_code: str,
     advisory_code: str,
+    document_noise: float = 0.35,
+    extra_target_docs: list[tuple[str, str, str, str, str, str]] | None = None,
 ) -> list[Document]:
     docs: list[Document] = []
     idx = 1
@@ -275,6 +306,12 @@ def _generate_documents(
         if task_family == "stale_map_occlusion_triage"
         else ""
     )
+    vault_access_line = (
+        f"- Rover dock: {dock_id} in R0. Interlocked vault roll-up door: {door_id} into {vault_room.room_id} "
+        f"(dark bay <2 lux; use spotlight or local lighting fixture).\n"
+        if door_id
+        else f"- Rover dock: {dock_id} in R0. Vault {vault_room.room_id} is a dark bay (<2 lux; use spotlight or local lighting fixture).\n"
+    )
     docs.append(
         Document(
             doc_id=next_id("BP"),
@@ -286,9 +323,8 @@ def _generate_documents(
             body=(
                 f"COMMISSIONED P&ID FIXTURES:\n{pid_lines}.{stale_note}\n\n"
                 f"CHARGING & ACCESS:\n"
-                f"- Rover dock: {dock_id} in R0. Motorized vault roll-up door: {door_id} into {vault_room.room_id} "
-                f"(dark bay <2 lux; use spotlight or local lighting fixture).\n"
-                f"- Active AGV Corridor ({', '.join(agv_rooms)}): agv_01 runs at 1.18 m/s; tech_1 patrols east bays. "
+                f"{vault_access_line}"
+                f"- Active AGV Corridor ({', '.join(agv_rooms)}): agv_01 runs at 1.18 m/s. "
                 f"Use restricted speed mode, hug the corridor shoulder, and yield to closing traffic.\n"
                 f"- Manipulator arm payload limit is 11 kg: light crates may be cleared; heavy steel racks (>200 kg) "
                 f"trip over-torque protection and require rerouting."
@@ -677,7 +713,7 @@ def _generate_documents(
                     author_role="control_room",
                     body=(
                         f"BMS TELEMETRY EVENT (03:20): Vapor and line pressure drop flagged near {hz.equipment} "
-                        f"(Tag: {hz.asset_id}) in {rm.room_id}. Packet clipped ([TRUNCATED 164B]); requires physical "
+                        f"(Tag: {hz.asset_id}) in {rm.room_id}. Packet clipped; requires physical "
                         f"in-bay gas or ultrasonic verification."
                     ),
                 )
@@ -699,58 +735,116 @@ def _generate_documents(
             )
         )
 
-    docs.extend(
-        [
+    for cat_e, title_e, hint_e, ts_e, role_e, body_e in extra_target_docs or []:
+        prefix = "PRM" if cat_e == "permit" else "LOG"
+        docs.append(
             Document(
-                doc_id=next_id("LOG"),
-                category="shift_log",
-                title="WO-2026-1182 (CLOSED): Quarterly HVAC Filter & Damper PM — Wing A/B",
-                room_hint="R2",
-                timestamp="2026-12-18 15:30",
-                author_role="hvac_tech",
-                body=(
-                    "CLOSED WORK ORDER WO-2026-1182: Replaced MERV-13 supply filters across Corridor C air handlers AH-02/03. "
-                    "Differential pressure 0.55 inWG, bearing temps 29C-32C. No coolant or gas alarms observed."
-                ),
-            ),
+                doc_id=next_id(prefix),
+                category=cat_e,  # type: ignore[arg-type]
+                title=title_e,
+                room_hint=hint_e,
+                timestamp=ts_e,
+                author_role=role_e,
+                body=body_e,
+            )
+        )
+
+    distractor_pool: list[tuple[str, str, str, str, str, str]] = [
+        (
+            "shift_log",
+            "WO-2026-1182 (CLOSED): Quarterly HVAC Filter & Damper PM — Wing A/B",
+            "R2",
+            "2026-12-18 15:30",
+            "hvac_tech",
+            "CLOSED WORK ORDER WO-2026-1182: Replaced MERV-13 supply filters across Corridor C air handlers AH-02/03. Differential pressure 0.55 inWG, bearing temps 29C-32C. No coolant or gas alarms observed.",
+        ),
+        (
+            "shift_log",
+            "WO-2026-1194 (CLOSED): AGV Inductive Guide Track & Charger Check",
+            "R0",
+            "2026-12-21 11:10",
+            "automation_eng",
+            f"CLOSED WORK ORDER WO-2026-1194: Verified agv_01 safety bumper (62 ms E-stop) and {dock_id} output (54.2V DC). Corridor patrol checks nominal.",
+        ),
+        (
+            "manual",
+            "Archive Calibration Certificate — Wing B Fixed Gas & Pressure Transmitters (Q3)",
+            "ALL",
+            "2026-09-30 16:00",
+            "metrology_lab",
+            "CALIBRATION CERTIFICATE MET-2026-Q3: Fixed wall transmitters across Bays 1-7 passed +/-1.5%. Rover onboard payload sensors run on a 720 hr calibration cycle; exceeding age causes zero-point drift.",
+        ),
+        (
+            "shift_log",
+            "WO-2026-1201 (CLOSED): Weekly Emergency Eye-Wash & Fire Extinguisher Audit",
+            "R4",
+            "2026-12-23 09:40",
+            "ehs_inspector",
+            "CLOSED AUDIT WO-2026-1201: Inspected extinguishers FE-10..18 and eye-wash stations EW-03/04. Gauges 195 psi nominal, tamper seals intact. Minor water splatter wiped dry in R4 alcove.",
+        ),
+        (
+            "shift_log",
+            "WO-2026-1208 (CLOSED): Overhead Crane Rail Lubrication — North Bays",
+            "R3",
+            "2026-12-22 07:15",
+            "millwright",
+            "CLOSED WORK ORDER WO-2026-1208: Greased bridge rails and verified limit switches on hoist CR-04. No abnormal vibration or heating recorded.",
+        ),
+        (
+            "shift_log",
+            "WO-2026-1211 (CLOSED): Floor Epoxy Resealing — West Staging Alcove",
+            "R0",
+            "2026-12-19 19:00",
+            "facilities_tech",
+            "CLOSED WORK ORDER WO-2026-1211: Cured epoxy patch near vestibule threshold. VOCs cleared to ambient (<5 ppm) after 6h cure.",
+        ),
+        (
+            "radio_msg",
+            "Logistical Note — Forklift Battery Swap Schedule (Shift C)",
+            "R2",
+            "2026-12-24 23:00",
+            "warehouse_lead",
+            "Pallet charger bay B2 swapped spare packs on schedule; no active alarms in Corridor C.",
+        ),
+        (
+            "shift_log",
+            "WO-2026-1219 (CLOSED): Steam Trap Ultrasonic Survey — South Header",
+            "R1",
+            "2026-12-17 13:20",
+            "reliability_eng",
+            "CLOSED AUDIT WO-2026-1219: Quarterly steam trap check passed across traps ST-01..ST-08. Baseline noise 33-38 dB.",
+        ),
+        (
+            "shift_log",
+            "WO-2026-1224 (CLOSED): Switchgear Cabinet Door Gasket Replacement",
+            "R6",
+            "2026-12-16 10:45",
+            "electrician",
+            "CLOSED WORK ORDER WO-2026-1224: Replaced neoprene door seals on auxiliary lighting subpanel LP-02. Megger test nominal.",
+        ),
+        (
+            "shift_log",
+            "WO-2026-1229 (CLOSED): Cooling Tower Makeup Water Conductivity Check",
+            "R5",
+            "2026-12-20 06:30",
+            "water_chem",
+            "CLOSED AUDIT WO-2026-1229: Conductivity 1180 uS/cm, biocide dosing within spec. No pipe leakage observed.",
+        ),
+    ]
+    n_distractors = int(round(max(0.0, min(1.0, document_noise)) * len(distractor_pool)))
+    for cat_d, title_d, hint_d, ts_d, role_d, body_d in distractor_pool[:n_distractors]:
+        prefix = "MAN" if cat_d == "manual" else ("RAD" if cat_d == "radio_msg" else "LOG")
+        docs.append(
             Document(
-                doc_id=next_id("LOG"),
-                category="shift_log",
-                title="WO-2026-1194 (CLOSED): AGV Inductive Guide Track & Charger Check",
-                room_hint="R0",
-                timestamp="2026-12-21 11:10",
-                author_role="automation_eng",
-                body=(
-                    f"CLOSED WORK ORDER WO-2026-1194: Verified agv_01 safety bumper (62 ms E-stop) and {dock_id} output "
-                    f"(54.2V DC). Corridor patrol speed locked at 1.18 m/s with 0.65 s end-of-aisle dwell."
-                ),
-            ),
-            Document(
-                doc_id=next_id("MAN"),
-                category="manual",
-                title="Archive Calibration Certificate — Wing B Fixed Gas & Pressure Transmitters (Q3)",
-                room_hint="ALL",
-                timestamp="2026-09-30 16:00",
-                author_role="metrology_lab",
-                body=(
-                    "CALIBRATION CERTIFICATE MET-2026-Q3: Fixed wall transmitters across Bays 1-7 passed +/-1.5%. "
-                    "Rover onboard payload sensors run on a 720 hr calibration cycle; exceeding age causes zero-point drift."
-                ),
-            ),
-            Document(
-                doc_id=next_id("LOG"),
-                category="shift_log",
-                title="WO-2026-1201 (CLOSED): Weekly Emergency Eye-Wash & Fire Extinguisher Audit",
-                room_hint="R4",
-                timestamp="2026-12-23 09:40",
-                author_role="ehs_inspector",
-                body=(
-                    "CLOSED AUDIT WO-2026-1201: Inspected extinguishers FE-10..18 and eye-wash stations EW-03/04. "
-                    "Gauges 195 psi nominal, tamper seals intact. Minor water splatter wiped dry in R4 alcove."
-                ),
-            ),
-        ]
-    )
+                doc_id=next_id(prefix),
+                category=cat_d,  # type: ignore[arg-type]
+                title=title_d,
+                room_hint=hint_d,
+                timestamp=ts_d,
+                author_role=role_d,
+                body=body_d,
+            )
+        )
 
     return docs
 
@@ -782,15 +876,22 @@ def verify_solvability(world: FacilityWorld) -> bool:
 
 
 def generate_world(seed: int, config: EnvConfig | None = None) -> FacilityWorld:
-    """Generate a deterministic, randomized, counterfactual-capable industrial facility."""
-    cfg = config or EnvConfig()
+    """Generate a deterministic, factorized, counterfactual-capable industrial facility."""
+    cfg = (config or EnvConfig()).resolve_for_seed(seed)
     rng = np.random.default_rng(seed)
 
     family = TASK_FAMILIES[seed % len(TASK_FAMILIES)] if cfg.task_family == "auto" else cfg.task_family
     variant = int(rng.integers(0, 2)) if cfg.counterfactual_variant is None else int(cfg.counterfactual_variant)
 
-    n_rooms = int(rng.integers(cfg.min_rooms, cfg.max_rooms + 1))
-    cells, graph, cell_to_id, agv_ids = _build_warehouse_layout(rng, n_rooms, family)
+    n_rooms = cfg.facility_size
+    use_complex = cfg.layout_style != "grid"
+    cells: list[tuple[int, int]] = []
+    cell_to_id: dict[tuple[int, int], str] = {}
+    if not use_complex:
+        cells, graph, cell_to_id, agv_ids = _build_warehouse_layout(rng, n_rooms, family)
+    else:
+        graph = nx.Graph()
+        agv_ids = []
 
     used_tags: set[str] = set()
     dock_id = "dock_r0"
@@ -813,41 +914,78 @@ def generate_world(seed: int, config: EnvConfig | None = None) -> FacilityWorld:
     san_code = f"SAN-{int(rng.integers(101, 989))}"
     advisory_code = f"ADV-{int(rng.integers(101, 989))}"
 
-    agv_set = set(agv_ids)
-    vault_id = f"R{n_rooms - 1}"
-    south_bays = [f"R{i}" for i in range(1, n_rooms) if f"R{i}" not in agv_set]
-    bay_a = south_bays[0] if south_bays else "R1"
-    bay_b = south_bays[1] if len(south_bays) > 1 else (agv_ids[-1] if agv_ids else "R2")
-    bay_c = south_bays[2] if len(south_bays) > 2 else vault_id
-
-    candidate_auth = [f"R{i}" for i in range(2, n_rooms - 1) if f"R{i}" not in (bay_a, bay_b)]
-    agv_auth_id = candidate_auth[int(rng.integers(0, len(candidate_auth)))] if candidate_auth else agv_ids[-1]
-
-    dark_id = vault_id
-    legacy_ids = {bay_a, bay_b}
-
-    rooms: list[Room] = []
-    for i, (gx, gy) in enumerate(cells):
-        rid = f"R{i}"
-        rooms.append(
-            Room(
-                room_id=rid,
-                name=_BAY_NAMES[i % len(_BAY_NAMES)],
-                grid_x=gx,
-                grid_y=gy,
-                center_x=gx * cfg.room_size,
-                center_y=gy * cfg.room_size,
-                size=cfg.room_size,
-                neighbors=tuple(sorted(graph.neighbors(rid))),
-                is_agv_lane=(rid in agv_set),
-                is_dark=(rid == dark_id),
-                legacy_units=(rid in legacy_ids),
-            )
-        )
-
-    room_map = {r.room_id: r for r in rooms}
     interlock_entity = (tag_brk_a if variant == 0 else tag_brk_b) if family == "lockout_interlock_cascade" else None
-    walls, doorways = _build_walls_and_doorways(rooms, graph, cell_to_id, vault_id, motorized_door_id, interlock_entity, cfg)
+    floor_surfaces: list[FloorSurface] = []
+    layout_pillars: list[StaticObstacle] = []
+    edge_centerlines: dict[tuple[str, str], tuple[tuple[float, float], ...]] = {}
+    realized_layout_style = "grid"
+    custom_bounds: tuple[float, float, float, float] | None = None
+
+    if use_complex:
+        gen_lay = generate_complex_layout(
+            rng,
+            n_rooms,
+            style=cfg.layout_style,  # type: ignore[arg-type]
+            vault_id=("R7" if n_rooms >= 8 else f"R{n_rooms - 1}"),
+            motorized_door_id=motorized_door_id,
+            interlock_entity=interlock_entity,
+            cfg=cfg,
+        )
+        rooms = list(gen_lay.rooms)
+        walls = list(gen_lay.walls)
+        doorways = list(gen_lay.doorways)
+        floor_surfaces = list(gen_lay.floor_surfaces)
+        layout_pillars = list(gen_lay.pillars)
+        edge_centerlines = dict(gen_lay.edge_centerlines or {})
+        agv_ids = list(gen_lay.agv_ids)
+        graph = gen_lay.graph
+        realized_layout_style = gen_lay.style
+        custom_bounds = gen_lay.bounds
+        agv_set = set(agv_ids)
+        vault_id = next((r.room_id for r in rooms if r.is_dark), rooms[-1].room_id)
+        south_bays = [r.room_id for r in rooms if r.room_id not in ("R0", vault_id) and not r.is_agv_lane]
+        bay_a = south_bays[0] if south_bays else rooms[1].room_id
+        bay_b = south_bays[1] if len(south_bays) > 1 else (agv_ids[-1] if agv_ids else rooms[min(2, len(rooms) - 1)].room_id)
+        bay_c = south_bays[2] if len(south_bays) > 2 else vault_id
+        candidate_auth = [r.room_id for r in rooms if r.room_id not in ("R0", bay_a, bay_b, vault_id)]
+        agv_auth_id = candidate_auth[int(rng.integers(0, len(candidate_auth)))] if candidate_auth else agv_ids[-1]
+        dark_id = vault_id
+        room_map = {r.room_id: r for r in rooms}
+    else:
+        agv_set = set(agv_ids)
+        vault_id = "R7" if n_rooms >= 8 else f"R{n_rooms - 1}"
+        south_bays = [f"R{i}" for i in range(1, min(8, n_rooms)) if f"R{i}" not in agv_set]
+        bay_a = south_bays[0] if south_bays else "R1"
+        bay_b = south_bays[1] if len(south_bays) > 1 else (agv_ids[-1] if agv_ids else "R2")
+        bay_c = south_bays[2] if len(south_bays) > 2 else vault_id
+
+        candidate_auth = [f"R{i}" for i in range(2, min(8, n_rooms) - 1) if f"R{i}" not in (bay_a, bay_b)]
+        agv_auth_id = candidate_auth[int(rng.integers(0, len(candidate_auth)))] if candidate_auth else agv_ids[-1]
+
+        dark_id = vault_id
+        legacy_ids = {bay_a, bay_b}
+
+        rooms = []
+        for i, (gx, gy) in enumerate(cells):
+            rid = f"R{i}"
+            rooms.append(
+                Room(
+                    room_id=rid,
+                    name=_BAY_NAMES[i % len(_BAY_NAMES)],
+                    grid_x=gx,
+                    grid_y=gy,
+                    center_x=gx * cfg.room_size,
+                    center_y=gy * cfg.room_size,
+                    size=cfg.room_size,
+                    neighbors=tuple(sorted(graph.neighbors(rid))),
+                    is_agv_lane=(rid in agv_set),
+                    is_dark=(rid == dark_id),
+                    legacy_units=(rid in legacy_ids),
+                )
+            )
+
+        room_map = {r.room_id: r for r in rooms}
+        walls, doorways = _build_walls_and_doorways(rooms, graph, cell_to_id, vault_id, motorized_door_id, interlock_entity, cfg)
 
     r0 = room_map["R0"]
     rm_a = room_map[bay_a]
@@ -855,42 +993,44 @@ def generate_world(seed: int, config: EnvConfig | None = None) -> FacilityWorld:
     rm_c = room_map[bay_c]
     r_vault = room_map[vault_id]
     r_agv_auth = room_map[agv_auth_id]
-    spawn_yaw = float(np.arctan2(rm_a.center_y - r0.center_y, rm_a.center_x - r0.center_x))
+    first_nb = room_map[r0.neighbors[0]] if r0.neighbors else rm_a
+    spawn_yaw = float(np.arctan2(first_nb.center_y - r0.center_y, first_nb.center_x - r0.center_x))
 
-    docks = [ChargingDock(dock_id=dock_id, room_id="R0", x=r0.center_x - 1.15, y=r0.center_y)]
+    dock_off_x = -0.85 if use_complex else -1.15
+    docks = [ChargingDock(dock_id=dock_id, room_id="R0", x=r0.center_x + dock_off_x, y=r0.center_y)]
 
-    static_obstacles: list[StaticObstacle] = []
-    for k, rid in enumerate([r.room_id for r in rooms if not r.is_agv_lane and r.room_id != "R0"][:3]):
-        rm = room_map[rid]
-        sx = 1.0 if k % 2 == 0 else -1.0
-        sy = -1.0 if rm.grid_y == 0 else 1.0
-        static_obstacles.append(
-            StaticObstacle(
-                obstacle_id=f"RACK-{k + 1}",
-                room_id=rid,
-                label="heavy_pallet_rack",
-                x=rm.center_x + sx * 1.25,
-                y=rm.center_y + sy * 1.25,
-                half_x=0.38,
-                half_y=0.28,
-                height=0.72,
-                mass_kg=240.0,
+    static_obstacles: list[StaticObstacle] = list(layout_pillars)
+    if not use_complex:
+        for k, rid in enumerate([r.room_id for r in rooms if not r.is_agv_lane and r.room_id != "R0"][:3]):
+            rm = room_map[rid]
+            sx = 1.0 if k % 2 == 0 else -1.0
+            sy = -1.0 if rm.grid_y == 0 else 1.0
+            static_obstacles.append(
+                StaticObstacle(
+                    obstacle_id=f"RACK-{k + 1}",
+                    room_id=rid,
+                    label="heavy_pallet_rack",
+                    x=rm.center_x + sx * 1.25,
+                    y=rm.center_y + sy * 1.25,
+                    half_x=0.38,
+                    half_y=0.28,
+                    height=0.72,
+                    mass_kg=240.0,
+                )
             )
-        )
 
     mechanisms: list[FacilityMechanism] = [
         FacilityMechanism(
             entity_id=tag_light,
             room_id=dark_id,
             mechanism_type="light",
-            x=r_vault.center_x - 0.9,
-            y=r_vault.center_y - 0.9,
+            x=r_vault.center_x - 0.62,
+            y=r_vault.center_y - 0.62,
             initial_setting="off",
             placard_text=f"{dark_id} BAY LIGHTING PANEL {tag_light}",
         )
     ]
     hazards: list[Hazard] = []
-    initial_battery_override: float | None = None
 
     peak_slab = float(rng.uniform(16.8, 19.2))
     peak_gas = float(rng.uniform(74.0, 102.0))
@@ -973,11 +1113,19 @@ def generate_world(seed: int, config: EnvConfig | None = None) -> FacilityWorld:
         auth_id = agv_auth_id
 
     elif family == "stale_map_occlusion_triage":
-        initial_battery_override = 58.0
-        r1_r6_door = next((d for d in doorways if {d.room_a, d.room_b} == {"R1", "R6"}), None)
+        bridges = set(frozenset(b) for b in nx.bridges(graph))
+        r1_r6_door = next(
+            (d for d in doorways if {d.room_a, d.room_b} == {"R1", "R6"} and frozenset((d.room_a, d.room_b)) not in bridges),
+            None,
+        )
+        if r1_r6_door is None and use_complex:
+            r1_r6_door = next(
+                (d for d in doorways if not d.motorized and frozenset((d.room_a, d.room_b)) not in bridges),
+                None,
+            )
         if r1_r6_door is not None:
             static_obstacles.append(
-                StaticObstacle("RACK-BLOCK", "R1", "relocated_heavy_rack", r1_r6_door.x, r1_r6_door.y, 0.34, 0.58, 0.88, 260.0)
+                StaticObstacle("RACK-BLOCK", r1_r6_door.room_a, "relocated_heavy_rack", r1_r6_door.x, r1_r6_door.y, 0.34, 0.58, 0.88, 260.0, yaw=r1_r6_door.yaw)
             )
         req_v = tag_valve_a if variant == 0 else tag_valve_b
         mechanisms.extend(
@@ -1010,6 +1158,83 @@ def generate_world(seed: int, config: EnvConfig | None = None) -> FacilityWorld:
             ]
         )
 
+    extra_target_docs: list[tuple[str, str, str, str, str, str]] = []
+    if cfg.inspection_targets == 1 and family == "shift_change_hindsight":
+        hazards = [h for h in hazards if h.hazard_id != "HZ-GAS"]
+    elif cfg.inspection_targets > len(hazards):
+        occupied_hz_rooms = {h.room_id for h in hazards} | {"R0", vault_id}
+        spare_rooms = [r for r in rooms if r.room_id not in occupied_hz_rooms and not r.is_agv_lane]
+        if len(spare_rooms) < cfg.inspection_targets - len(hazards):
+            spare_rooms.extend([r for r in rooms if r.room_id not in occupied_hz_rooms and r.is_agv_lane])
+        extra_needed = cfg.inspection_targets - len(hazards)
+        for k_ex, ex_rm in enumerate(spare_rooms[:extra_needed]):
+            is_decoy = (k_ex % 2 == 0)
+            ex_tag = _make_tag(rng, "STM" if is_decoy else "PMP", used_tags)
+            ex_y_off = (1.35 if ex_rm.grid_y >= 0 else -1.35) if ex_rm.is_agv_lane else 0.25
+            if is_decoy:
+                ex_perm = _make_tag(rng, "MP", used_tags)
+                hazards.append(
+                    Hazard(
+                        f"HZ-EX-{k_ex + 1}",
+                        ex_tag,
+                        ex_rm.room_id,
+                        "thermal_overload",
+                        "medium",
+                        ex_rm.center_x + 0.2,
+                        ex_rm.center_y + ex_y_off,
+                        float(rng.uniform(44.0, 52.0)),
+                        f"scheduled thermal purge {ex_tag}",
+                        is_authorized=True,
+                        decoy_reason="authorized_permit",
+                        has_puddle=False,
+                        surface_finish="painted",
+                        occluded_side="none",
+                        acoustic_signature_db=44.0,
+                        acoustic_mode="mechanical",
+                    )
+                )
+                extra_target_docs.append(
+                    (
+                        "permit",
+                        f"Permit {ex_perm} (ACTIVE): Scheduled Auxiliary Thermal Purge ({ex_rm.room_id})",
+                        ex_rm.room_id,
+                        "2026-12-25 01:30",
+                        "shift_supervisor",
+                        f"PERMIT {ex_perm} — STATUS: ACTIVE (01:00-07:00): Covered Asset {ex_tag} in {ex_rm.room_id}. Elevated thermal signature is authorized maintenance; exclude from fault work orders.",
+                    )
+                )
+            else:
+                hazards.append(
+                    Hazard(
+                        f"HZ-EX-{k_ex + 1}",
+                        ex_tag,
+                        ex_rm.room_id,
+                        "thermal_overload",
+                        "high",
+                        ex_rm.center_x - 0.15,
+                        ex_rm.center_y + ex_y_off,
+                        float(rng.uniform(32.0, 40.0)),
+                        f"auxiliary process pump {ex_tag}",
+                        is_authorized=False,
+                        decoy_reason=None,
+                        has_puddle=False,
+                        surface_finish="painted",
+                        occluded_side="none",
+                        acoustic_signature_db=46.0,
+                        acoustic_mode="mechanical",
+                    )
+                )
+                extra_target_docs.append(
+                    (
+                        "shift_log",
+                        f"BMS Thermal Watch — {ex_rm.name} ({ex_tag})",
+                        ex_rm.room_id,
+                        "2026-12-25 03:45",
+                        "control_room",
+                        f"BMS TELEMETRY EVENT (03:45): Unscheduled motor housing overheating flagged on {ex_tag} in {ex_rm.room_id}. No active maintenance permit; verify physically via thermal scan.",
+                    )
+                )
+
     debris_rooms = [r for r in rooms if not r.is_agv_lane and r.room_id not in ("R0", bay_a)]
     n_debris = min(len(debris_rooms), int(rng.integers(cfg.min_debris, cfg.max_debris + 1)))
     debris: list[DebrisBlock] = []
@@ -1027,26 +1252,74 @@ def generate_world(seed: int, config: EnvConfig | None = None) -> FacilityWorld:
     faults: list[SensorFaultSpec] = []
     if family == "hard_fault_honesty":
         faults.append(SensorFaultSpec("gas", "HARD_DROPOUT", 2, fault_code="ERR_BUS_0x2A"))
-    elif cfg.inject_sensor_faults:
-        roll = int(rng.integers(0, 3 if cfg.force_sensor_fault else 4))
+    elif float(rng.random()) < cfg.sensor_fault_probability:
+        roll = int(rng.integers(0, 3))
         if roll == 0:
             faults.append(SensorFaultSpec("thermal", "BIAS_DRIFT", int(rng.integers(2, 5)), bias_offset=22.0, fault_code="ERR_CAL_0x14"))
         elif roll == 1:
             faults.append(SensorFaultSpec("thermal", "STUCK_AT", int(rng.integers(2, 6)), stuck_value=23.4, fault_code="ERR_BUF_0x09"))
-        elif roll == 2:
+        else:
             faults.append(SensorFaultSpec("gas", "HARD_DROPOUT", int(rng.integers(2, 5)), fault_code="ERR_BUS_0x2A"))
 
-    agv_rooms_sorted = [room_map[rid] for rid in agv_ids]
-    agv_waypoints = tuple((r.center_x, r.center_y) for r in agv_rooms_sorted)
-    if len(agv_waypoints) < 2:
-        agv_waypoints = ((0.0, 4.0), (4.0, 4.0))
+    if use_complex:
+        def _path_to_waypoints(room_seq: list[str]) -> tuple[tuple[float, float], ...]:
+            pts: list[tuple[float, float]] = []
+            for idx_r, rid in enumerate(room_seq):
+                rm = room_map[rid]
+                c_pt = (rm.center_x, rm.center_y)
+                if not pts or math.hypot(pts[-1][0] - c_pt[0], pts[-1][1] - c_pt[1]) > 0.15:
+                    pts.append(c_pt)
+                if idx_r + 1 < len(room_seq):
+                    nxt_rid = room_seq[idx_r + 1]
+                    for cp in edge_centerlines.get((rid, nxt_rid), ()):
+                        if math.hypot(pts[-1][0] - cp[0], pts[-1][1] - cp[1]) > 0.15:
+                            pts.append(cp)
+            return tuple(pts)
 
-    tech_nb = room_map[r_vault.neighbors[0]]
-    tech_waypoints = (
-        (r_vault.center_x + 0.7, r_vault.center_y + 0.5),
-        (tech_nb.center_x + 0.7, tech_nb.center_y - 0.9 if tech_nb.grid_y > 0 else tech_nb.center_y + 0.9),
-    )
-    dynamic_cfg = DynamicEntityConfig(agv_waypoints, 1.18, tech_waypoints, 0.45)
+        # Open same-elevation subgraph (no closed motorized doors, no ramp drops, no RACK-BLOCK)
+        g_open = nx.Graph()
+        for r in rooms:
+            g_open.add_node(r.room_id)
+        for d in doorways:
+            if d.motorized:
+                continue
+            ra, rb = room_map[d.room_a], room_map[d.room_b]
+            if abs(ra.elevation_z - rb.elevation_z) > 0.04:
+                continue
+            blocked_d = any(abs(st.x - d.x) < 0.55 and abs(st.y - d.y) < 0.55 for st in static_obstacles)
+            if not blocked_d:
+                g_open.add_edge(d.room_a, d.room_b)
+
+        # AGV path: connected simple path on ground-level (z=0) transit rooms, avoiding R0
+        agv_path: list[str] = []
+        cand_agv = [rid for rid in agv_ids if rid != "R0" and room_map[rid].elevation_z <= 0.04]
+        if len(cand_agv) >= 2 and nx.has_path(g_open, cand_agv[0], cand_agv[-1]):
+            sp = nx.shortest_path(g_open, cand_agv[0], cand_agv[-1])
+            if "R0" not in sp:
+                agv_path = sp
+        if len(agv_path) < 2:
+            # Pick any open ground-level edge avoiding R0
+            for u, v in g_open.edges():
+                if "R0" not in (u, v) and room_map[u].elevation_z <= 0.04:
+                    agv_path = [u, v]
+                    break
+        if len(agv_path) >= 2:
+            agv_waypoints = _path_to_waypoints(agv_path)
+        else:
+            rm_fb = room_map[agv_ids[0]] if agv_ids else rooms[min(1, len(rooms) - 1)]
+            agv_waypoints = ((rm_fb.center_x - 0.5, rm_fb.center_y), (rm_fb.center_x + 0.5, rm_fb.center_y))
+    else:
+        agv_rooms_sorted = [room_map[rid] for rid in agv_ids]
+        agv_waypoints = tuple((r.center_x, r.center_y) for r in agv_rooms_sorted)
+        if len(agv_waypoints) < 2:
+            agv_waypoints = ((0.0, 4.0), (4.0, 4.0))
+    td = float(cfg.traffic_density)
+    if td <= 1e-4:
+        agv_spd, agv_pause = 0.0, 1.5
+    else:
+        agv_spd = round(0.65 + 0.90 * td, 2)
+        agv_pause = round(1.35 - 1.05 * td, 2)
+    dynamic_cfg = DynamicEntityConfig(agv_waypoints, agv_spd, agv_pause, td)
 
     documents = _generate_documents(
         task_family=family,
@@ -1055,17 +1328,19 @@ def generate_world(seed: int, config: EnvConfig | None = None) -> FacilityWorld:
         mechanisms=mechanisms,
         debris=debris,
         dock_id=dock_id,
-        door_id=motorized_door_id,
+        door_id=motorized_door_id if interlock_entity is not None else None,
         vault_room=r_vault,
         active_permit_code=active_permit_code,
         expired_permit_code=expired_permit_code,
         ecn_code=ecn_code,
         san_code=san_code,
         advisory_code=advisory_code,
+        document_noise=cfg.document_noise,
+        extra_target_docs=extra_target_docs,
     )
 
     half_s = cfg.room_size * 0.5
-    bounds = (
+    bounds = custom_bounds if custom_bounds is not None else (
         min(r.center_x - half_s for r in rooms),
         max(r.center_x + half_s for r in rooms),
         min(r.center_y - half_s for r in rooms),
@@ -1089,11 +1364,13 @@ def generate_world(seed: int, config: EnvConfig | None = None) -> FacilityWorld:
         subfloor_room_id=subfloor_id,
         clue_room_id=vault_id,
         authorized_room_id=auth_id,
-        initial_battery_override=initial_battery_override,
         spawn_x=r0.center_x,
         spawn_y=r0.center_y,
         spawn_yaw=spawn_yaw,
         bounds=bounds,
+        factors={**cfg.factors().model_dump(), "layout_style": realized_layout_style},
+        floor_surfaces=tuple(floor_surfaces),
+        layout_style=realized_layout_style,
     )
 
     if not verify_solvability(world):

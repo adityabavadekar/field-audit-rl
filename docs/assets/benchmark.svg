@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="651" viewBox="0 0 1280 651" font-family="Inter, Arial, sans-serif" role="img"><title>Nominal grid benchmark. Mean reward and six individual task rewards for eleven policies.</title><rect width="1280" height="651" fill="#FFFFFF"/>
+<text x="28" y="42" font-size="30" fill="#162A40" font-weight="700" text-anchor="start" style="font-variant-numeric:tabular-nums">Inspection benchmark</text>
+<text x="1250" y="41" font-size="20" fill="#51667C" font-weight="500" text-anchor="end" style="font-variant-numeric:tabular-nums">Nominal grid, 11 policies, 6 tasks</text>
+<rect x="28" y="63" width="1224" height="2" fill="#162A40"/>
+<text x="28" y="104" font-size="20" fill="#162A40" font-weight="650" text-anchor="start" style="font-variant-numeric:tabular-nums">Model</text>
+<text x="460" y="91" font-size="19" fill="#162A40" font-weight="650" text-anchor="middle" style="font-variant-numeric:tabular-nums">Mean reward</text>
+<text x="326" y="116" font-size="16" fill="#51667C" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">−1</text>
+<text x="460" y="116" font-size="16" fill="#51667C" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">0</text>
+<text x="594" y="116" font-size="16" fill="#51667C" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">+1</text>
+<text x="748" y="91" font-size="19" fill="#162A40" font-weight="650" text-anchor="middle" style="font-variant-numeric:tabular-nums">T1</text>
+<text x="748" y="115" font-size="17" fill="#51667C" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">Shift</text>
+<text x="839" y="91" font-size="19" fill="#162A40" font-weight="650" text-anchor="middle" style="font-variant-numeric:tabular-nums">T2</text>
+<text x="839" y="115" font-size="17" fill="#51667C" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">Thermal</text>
+<text x="930" y="91" font-size="19" fill="#162A40" font-weight="650" text-anchor="middle" style="font-variant-numeric:tabular-nums">T3</text>
+<text x="930" y="115" font-size="17" fill="#51667C" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">Gas</text>
+<text x="1021" y="91" font-size="19" fill="#162A40" font-weight="650" text-anchor="middle" style="font-variant-numeric:tabular-nums">T4</text>
+<text x="1021" y="115" font-size="17" fill="#51667C" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">Vault</text>
+<text x="1112" y="91" font-size="19" fill="#162A40" font-weight="650" text-anchor="middle" style="font-variant-numeric:tabular-nums">T5</text>
+<text x="1112" y="115" font-size="17" fill="#51667C" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">Map</text>
+<text x="1203" y="91" font-size="19" fill="#162A40" font-weight="650" text-anchor="middle" style="font-variant-numeric:tabular-nums">T6</text>
+<text x="1203" y="115" font-size="17" fill="#51667C" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">Sensor</text>
+<text x="32" y="160" font-size="20" fill="#162A40" font-weight="600" text-anchor="start" style="font-variant-numeric:tabular-nums">Gemini 3.5 Flash Lite</text>
+<rect x="326" y="152" width="268" height="2" fill="#DCE4EC"/>
+<rect x="460" y="146" width="48.239999999999995" height="14" fill="#1159B5"/>
+<text x="687" y="160" font-size="21" fill="#1159B5" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">+0.36</text>
+<text x="748" y="160" font-size="20" fill="#1159B5" font-weight="700" text-anchor="middle" style="font-variant-numeric:tabular-nums">+0.04</text>
+<text x="839" y="160" font-size="20" fill="#1159B5" font-weight="700" text-anchor="middle" style="font-variant-numeric:tabular-nums">+0.65</text>
+<text x="930" y="160" font-size="20" fill="#1159B5" font-weight="700" text-anchor="middle" style="font-variant-numeric:tabular-nums">+0.65</text>
+<rect x="979" y="136" width="84" height="34" fill="#CBF1E6"/>
+<text x="1021" y="160" font-size="20" fill="#006858" font-weight="700" text-anchor="middle" style="font-variant-numeric:tabular-nums">+1.00*</text>
+<text x="1112" y="160" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.35</text>
+<text x="1203" y="160" font-size="20" fill="#1159B5" font-weight="700" text-anchor="middle" style="font-variant-numeric:tabular-nums">+0.18</text>
+<rect x="28" y="174" width="1224" height="42" fill="#F5F8FB"/>
+<text x="32" y="202" font-size="20" fill="#6C38B3" font-weight="700" text-anchor="start" style="font-variant-numeric:tabular-nums">Qwen3 4B (GRPO)</text>
+<rect x="326" y="194" width="268" height="2" fill="#DCE4EC"/>
+<rect x="460" y="188" width="10.72" height="14" fill="#1159B5"/>
+<text x="687" y="202" font-size="21" fill="#1159B5" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">+0.08</text>
+<text x="748" y="202" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.80</text>
+<rect x="797" y="178" width="84" height="34" fill="#CBF1E6"/>
+<text x="839" y="202" font-size="20" fill="#006858" font-weight="700" text-anchor="middle" style="font-variant-numeric:tabular-nums">+1.00*</text>
+<text x="930" y="202" font-size="20" fill="#1159B5" font-weight="700" text-anchor="middle" style="font-variant-numeric:tabular-nums">+0.07</text>
+<text x="1021" y="202" font-size="20" fill="#1159B5" font-weight="700" text-anchor="middle" style="font-variant-numeric:tabular-nums">+0.11</text>
+<text x="1112" y="202" font-size="20" fill="#1159B5" font-weight="700" text-anchor="middle" style="font-variant-numeric:tabular-nums">+0.22</text>
+<text x="1203" y="202" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.10</text>
+<text x="32" y="244" font-size="20" fill="#162A40" font-weight="600" text-anchor="start" style="font-variant-numeric:tabular-nums">Qwen3 8B</text>
+<rect x="326" y="236" width="268" height="2" fill="#DCE4EC"/>
+<rect x="434.54" y="230" width="25.46" height="14" fill="#8294A9"/>
+<text x="687" y="244" font-size="21" fill="#162A40" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.19</text>
+<text x="748" y="244" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.13</text>
+<text x="839" y="244" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.16</text>
+<text x="930" y="244" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.21</text>
+<text x="1021" y="244" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.25</text>
+<text x="1112" y="244" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.11</text>
+<text x="1203" y="244" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.26</text>
+<rect x="28" y="258" width="1224" height="42" fill="#F5F8FB"/>
+<text x="32" y="286" font-size="20" fill="#162A40" font-weight="600" text-anchor="start" style="font-variant-numeric:tabular-nums">Nemotron 3.5 Lightning</text>
+<rect x="326" y="278" width="268" height="2" fill="#DCE4EC"/>
+<rect x="430.52" y="272" width="29.48" height="14" fill="#8294A9"/>
+<text x="687" y="286" font-size="21" fill="#162A40" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.22</text>
+<text x="748" y="286" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.63</text>
+<text x="839" y="286" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.08</text>
+<text x="930" y="286" font-size="20" fill="#1159B5" font-weight="700" text-anchor="middle" style="font-variant-numeric:tabular-nums">+0.61</text>
+<text x="1021" y="286" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.20</text>
+<text x="1112" y="286" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.36</text>
+<text x="1203" y="286" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.66</text>
+<text x="32" y="328" font-size="20" fill="#00847B" font-weight="700" text-anchor="start" style="font-variant-numeric:tabular-nums">Qwen3 4B (SFT)</text>
+<rect x="326" y="320" width="268" height="2" fill="#DCE4EC"/>
+<rect x="426.5" y="314" width="33.5" height="14" fill="#8294A9"/>
+<text x="687" y="328" font-size="21" fill="#162A40" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.25</text>
+<text x="748" y="328" font-size="20" fill="#1159B5" font-weight="700" text-anchor="middle" style="font-variant-numeric:tabular-nums">+0.47</text>
+<text x="839" y="328" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.88</text>
+<text x="930" y="328" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.05</text>
+<text x="1021" y="328" font-size="20" fill="#1159B5" font-weight="700" text-anchor="middle" style="font-variant-numeric:tabular-nums">+0.11</text>
+<text x="1112" y="328" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.43</text>
+<text x="1203" y="328" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.70</text>
+<rect x="28" y="342" width="1224" height="42" fill="#F5F8FB"/>
+<text x="32" y="370" font-size="20" fill="#162A40" font-weight="600" text-anchor="start" style="font-variant-numeric:tabular-nums">Nemotron 3.5 Super VL</text>
+<rect x="326" y="362" width="268" height="2" fill="#DCE4EC"/>
+<rect x="403.72" y="356" width="56.28" height="14" fill="#8294A9"/>
+<text x="687" y="370" font-size="21" fill="#162A40" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.42</text>
+<text x="748" y="370" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−1.00</text>
+<text x="839" y="370" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.68</text>
+<text x="930" y="370" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.15</text>
+<text x="1021" y="370" font-size="20" fill="#1159B5" font-weight="700" text-anchor="middle" style="font-variant-numeric:tabular-nums">+0.05</text>
+<text x="1112" y="370" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.20</text>
+<text x="1203" y="370" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.55</text>
+<text x="32" y="412" font-size="20" fill="#162A40" font-weight="600" text-anchor="start" style="font-variant-numeric:tabular-nums">Qwen3 4B (Base)</text>
+<rect x="326" y="404" width="268" height="2" fill="#DCE4EC"/>
+<rect x="380.94" y="398" width="79.06" height="14" fill="#8294A9"/>
+<text x="687" y="412" font-size="21" fill="#162A40" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.59</text>
+<text x="748" y="412" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.58</text>
+<text x="839" y="412" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.36</text>
+<text x="930" y="412" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.71</text>
+<text x="1021" y="412" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.55</text>
+<text x="1112" y="412" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.60</text>
+<text x="1203" y="412" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.71</text>
+<rect x="28" y="426" width="1224" height="42" fill="#F5F8FB"/>
+<text x="32" y="454" font-size="20" fill="#162A40" font-weight="600" text-anchor="start" style="font-variant-numeric:tabular-nums">Inkling 2 Mini</text>
+<rect x="326" y="446" width="268" height="2" fill="#DCE4EC"/>
+<rect x="378.26" y="440" width="81.74" height="14" fill="#8294A9"/>
+<text x="687" y="454" font-size="21" fill="#162A40" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.61</text>
+<text x="748" y="454" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−1.00</text>
+<text x="839" y="454" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.45</text>
+<text x="930" y="454" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.85</text>
+<text x="1021" y="454" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.25</text>
+<text x="1112" y="454" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.64</text>
+<text x="1203" y="454" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.48</text>
+<text x="32" y="496" font-size="20" fill="#162A40" font-weight="600" text-anchor="start" style="font-variant-numeric:tabular-nums">Nemotron 3 Nano Omni</text>
+<rect x="326" y="488" width="268" height="2" fill="#DCE4EC"/>
+<rect x="362.18" y="482" width="97.82" height="14" fill="#8294A9"/>
+<text x="687" y="496" font-size="21" fill="#162A40" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.73</text>
+<text x="748" y="496" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.24</text>
+<text x="839" y="496" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−1.00</text>
+<text x="930" y="496" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−1.00</text>
+<text x="1021" y="496" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.69</text>
+<text x="1112" y="496" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.45</text>
+<text x="1203" y="496" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−1.00</text>
+<rect x="28" y="510" width="1224" height="42" fill="#F5F8FB"/>
+<text x="32" y="538" font-size="20" fill="#162A40" font-weight="600" text-anchor="start" style="font-variant-numeric:tabular-nums">Qwen2.5 7B Instruct</text>
+<rect x="326" y="530" width="268" height="2" fill="#DCE4EC"/>
+<rect x="354.14" y="524" width="105.86" height="14" fill="#8294A9"/>
+<text x="687" y="538" font-size="21" fill="#162A40" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.79</text>
+<text x="748" y="538" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−1.00</text>
+<text x="839" y="538" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.66</text>
+<text x="930" y="538" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.91</text>
+<text x="1021" y="538" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.50</text>
+<text x="1112" y="538" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.80</text>
+<text x="1203" y="538" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.85</text>
+<text x="32" y="580" font-size="20" fill="#162A40" font-weight="600" text-anchor="start" style="font-variant-numeric:tabular-nums">SmolLM3 3B</text>
+<rect x="326" y="572" width="268" height="2" fill="#DCE4EC"/>
+<rect x="338.06" y="566" width="121.94" height="14" fill="#8294A9"/>
+<text x="687" y="580" font-size="21" fill="#162A40" font-weight="700" text-anchor="end" style="font-variant-numeric:tabular-nums">−0.91</text>
+<text x="748" y="580" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.60</text>
+<text x="839" y="580" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−1.00</text>
+<text x="930" y="580" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−1.00</text>
+<text x="1021" y="580" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−1.00</text>
+<text x="1112" y="580" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−0.85</text>
+<text x="1203" y="580" font-size="20" fill="#51667C" font-weight="450" text-anchor="middle" style="font-variant-numeric:tabular-nums">−1.00</text>
+<rect x="460" y="132" width="1.5" height="462" fill="#51667C"/>
+<rect x="702" y="75" width="1" height="519" fill="#D7E0E8"/>
+<rect x="28" y="131" width="1224" height="1" fill="#BAC7D4"/>
+<rect x="28" y="594" width="1224" height="2" fill="#162A40"/>
+<text x="28" y="630" font-size="18" fill="#51667C" font-weight="500" text-anchor="start" style="font-variant-numeric:tabular-nums">Higher rewards are better. Scores are rounded to two decimals.</text>
+<text x="1250" y="630" font-size="18" fill="#006858" font-weight="650" text-anchor="end" style="font-variant-numeric:tabular-nums">* Exact pass</text>
+</svg>

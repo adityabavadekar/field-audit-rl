@@ -33,15 +33,81 @@ import mujoco
 from PIL import Image
 
 from fieldaudit import EnvConfig, FieldAuditEnv, configure_logging
+from fieldaudit.benchmarks import PRIMARY_PRESETS
 from fieldaudit.logging import iter_jsonl, read_jsonl
-from fieldaudit.agents.llm_agent import SYSTEM_PROMPT, _compact_tool_reference
+from fieldaudit.agents.llm_agent import SYSTEM_PROMPT
 from fieldaudit.logging import console
 from fieldaudit.sim.hud import ViewerHUDState, update_scene_overlays
+from fieldaudit.tool_contracts import clip_text, format_tool_result_text
 
 UI_PATH = Path(__file__).with_name("live_grid.html")
 
 
-def _summarize_log_file(path: Path) -> dict[str, Any] | None:
+def _extract_compaction_meta(st: dict[str, Any]) -> dict[str, Any]:
+    """Extract compaction metrics, Memory block, and compacted stub preview from a step record."""
+    compacted_turns = int(st.get("compacted_turns") or 0)
+    compacted_total = int(st.get("compacted_total") or 0)
+    context_messages = int(st.get("context_messages") or 0)
+    memory_block = str(st.get("memory_block") or "")
+    compacted_preview = ""
+
+    raw_pj = st.get("prompt_json")
+    if isinstance(raw_pj, str) and raw_pj:
+        try:
+            pj = json.loads(raw_pj)
+        except json.JSONDecodeError:
+            pj = None
+        if isinstance(pj, dict):
+            msgs = pj.get("messages")
+            contents = pj.get("contents")
+            if isinstance(msgs, list) and msgs:
+                if not context_messages:
+                    context_messages = len(msgs)
+                last_text = str(msgs[-1].get("content") or "")
+                if not memory_block and "\nMemory\n" in last_text:
+                    mem_tail = last_text.rsplit("\nMemory\n", 1)[1]
+                    memory_block = "Memory\n" + mem_tail.split("\nStatus: ", 1)[0].strip()
+                if compacted_turns > 0 and compacted_total > 0:
+                    start_j = max(0, compacted_total - compacted_turns)
+                    lines: list[str] = []
+                    for j in range(start_j, compacted_total):
+                        a_idx, u_idx = 2 * j + 1, 2 * j + 2
+                        if u_idx < len(msgs):
+                            call_s = str(msgs[a_idx].get("content") or "")
+                            res_s = str(msgs[u_idx].get("content") or "")
+                            lines.append(f"[turn {j + 1}] {call_s} -> {res_s}")
+                    compacted_preview = "\n".join(lines)
+            elif isinstance(contents, list) and contents:
+                if not context_messages:
+                    context_messages = len(contents)
+                last_parts = contents[-1].get("parts") or []
+                last_text = "\n".join(str(p.get("text") or "") for p in last_parts if isinstance(p, dict) and p.get("text"))
+                if not memory_block and "\nMemory\n" in last_text:
+                    mem_tail = last_text.rsplit("\nMemory\n", 1)[1]
+                    memory_block = "Memory\n" + mem_tail.split("\nStatus: ", 1)[0].strip()
+                if compacted_turns > 0 and compacted_total > 0:
+                    start_j = max(0, compacted_total - compacted_turns)
+                    lines = []
+                    for j in range(start_j, compacted_total):
+                        a_idx, u_idx = 2 * j + 1, 2 * j + 2
+                        if u_idx < len(contents):
+                            a_parts = contents[a_idx].get("parts") or []
+                            u_parts = contents[u_idx].get("parts") or []
+                            call_s = " ".join(str(p.get("text") or "") for p in a_parts if isinstance(p, dict) and p.get("text"))
+                            res_s = " ".join(str(p.get("text") or "") for p in u_parts if isinstance(p, dict) and p.get("text"))
+                            lines.append(f"[turn {j + 1}] {call_s} -> {res_s}")
+                    compacted_preview = "\n".join(lines)
+
+    return {
+        "compacted_turns": compacted_turns,
+        "compacted_total": compacted_total,
+        "context_messages": context_messages,
+        "memory_block": memory_block,
+        "compacted_preview": compacted_preview,
+    }
+
+
+def _summarize_log_file(path: Path, rel_name: str | None = None) -> dict[str, Any] | None:
     """Fast metadata summary for the WebUI run selector dropdown."""
     try:
         rows = read_jsonl(path)
@@ -68,7 +134,7 @@ def _summarize_log_file(path: Path) -> dict[str, Any] | None:
             ok_count = 1
         elif ev == "ep_step":
             step_count += 1
-        elif ev is None and "tier" in r and "seed" in r:
+        elif ev is None and "seed" in r:
             if "error" not in r:
                 ok_count += 1
                 if model == "unknown":
@@ -77,10 +143,11 @@ def _summarize_log_file(path: Path) -> dict[str, Any] | None:
                 ep_count = ok_count
     if ok_count == 0 and step_count == 0:
         return None
+    display_name = rel_name or path.name
     short_ts = path.stem.split("_")[-1]
-    label = f"{model}  ({ok_count}/{ep_count or ok_count} eps)  [{short_ts}]  —  {path.name}"
+    label = f"{model}  ({ok_count}/{ep_count or ok_count} eps)  [{short_ts}]  —  {display_name}"
     return {
-        "name": path.name,
+        "name": display_name,
         "model": model,
         "kind": kind,
         "episodes": ep_count,
@@ -92,8 +159,22 @@ def _summarize_log_file(path: Path) -> dict[str, Any] | None:
 
 def list_available_logs(log_dir: Path) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    for p in sorted(log_dir.glob("*.jsonl"), key=lambda x: x.stat().st_mtime, reverse=True):
-        info = _summarize_log_file(p)
+    seen_real: set[Path] = set()
+    root = log_dir.resolve()
+    candidates = sorted(log_dir.rglob("*.jsonl"), key=lambda x: x.stat().st_mtime, reverse=True)
+    for p in candidates:
+        try:
+            real_p = p.resolve()
+        except OSError:
+            continue
+        if real_p in seen_real:
+            continue
+        seen_real.add(real_p)
+        try:
+            rel_name = p.resolve().relative_to(root).as_posix()
+        except ValueError:
+            rel_name = p.relative_to(log_dir).as_posix()
+        info = _summarize_log_file(p, rel_name=rel_name)
         if info is not None:
             items.append(info)
     return items
@@ -102,7 +183,6 @@ def list_available_logs(log_dir: Path) -> list[dict[str, Any]]:
 @dataclass
 class SeedTile:
     key: str
-    tier: int
     seed: int
     task_family: str
     max_steps: int
@@ -111,12 +191,12 @@ class SeedTile:
     fast_renderer: mujoco.Renderer
     cam: mujoco.MjvCamera
     hud: ViewerHUDState
+    preset: str = ""
     cam_mode: str = "overview"
     chase_az: float = 0.0
     applied_step: int = 0
     total_logged_steps: int = 0
     frame_id: int = 0
-    jpeg_bytes: bytes = b""
     status: str = "LIVE"
     core_pass: bool | None = None
     reward: float | None = None
@@ -136,6 +216,10 @@ class SeedTile:
     thought: str = ""
     latency_ms: float = 0.0
     prompt_tokens: int = 0
+    compaction_count: int = 0
+    compacted_total: int = 0
+    last_compacted_step: int | None = None
+    context_messages: int = 0
     paused: bool = False
     speed: float = 1.0
     last_advance_ts: float = 0.0
@@ -193,8 +277,9 @@ class GridEngine:
         self._wake.set()
 
     def select_log(self, log_name: str) -> bool:
-        candidate = (self.log_dir / Path(log_name).name).resolve()
-        if not candidate.is_file() or candidate.parent != self.log_dir.resolve():
+        root = self.log_dir.resolve()
+        candidate = (root / Path(log_name)).resolve()
+        if not candidate.is_file() or not candidate.is_relative_to(root):
             return False
         with self._lock:
             self._pending_log_switch = candidate
@@ -270,17 +355,49 @@ class GridEngine:
             t = self._tiles.get(key)
             if t is None:
                 return None
+            played_by_step = {int(s["step"]): s for s in t.step_history}
+            raw_steps = list(self._raw_steps_cache.get(key, []))
+            steps_out: list[dict[str, Any]] = []
+            for st in raw_steps:
+                snum = int(st.get("step", len(steps_out) + 1))
+                if snum in played_by_step:
+                    steps_out.append(played_by_step[snum])
+                else:
+                    act = st.get("action") if isinstance(st.get("action"), dict) else {}
+                    tool = str(act.get("tool", st.get("tool", "?")))
+                    args_brief = ", ".join(f"{k}={v}" for k, v in act.items() if k != "tool")
+                    err = st.get("error")
+                    cmeta = _extract_compaction_meta(st)
+                    steps_out.append(
+                        {
+                            "step": snum,
+                            "room": str(st.get("room") or ""),
+                            "battery": round(float(st.get("battery", 0.0)), 1) if st.get("battery") is not None else 0.0,
+                            "tool_ok": bool(st.get("tool_ok", True)),
+                            "error": err,
+                            "action": act,
+                            "action_str": f"{tool}({args_brief})",
+                            "result_str": f"ERR: {err}" if err else "(logged — jump or play to inspect full result JSON)",
+                            "result_json": "",
+                            "thought": str(st.get("thought") or ""),
+                            "latency_ms": float(st.get("latency_ms") or 0.0),
+                            "prompt_tokens": int(st.get("prompt_tokens") or 0),
+                            **cmeta,
+                        }
+                    )
+            if not steps_out:
+                steps_out = list(t.step_history)
             return {
                 "key": t.key,
                 "model": self._model_name,
-                "tier": t.tier,
+                "preset": t.preset,
                 "seed": t.seed,
                 "task_family": t.task_family,
                 "step": t.applied_step,
                 "total_logged_steps": t.total_logged_steps,
-                "system_prompt": f"{SYSTEM_PROMPT.rstrip()}\n\n{_compact_tool_reference()}",
+                "system_prompt": SYSTEM_PROMPT.strip(),
                 "spawn_obs_json": t.spawn_obs_json,
-                "steps": list(t.step_history),
+                "steps": steps_out,
             }
 
     def _encode_jpeg(self, rgb: Any, *, fast: bool = False) -> bytes:
@@ -346,7 +463,6 @@ class GridEngine:
             update_scene_overlays(rend.scene, tile.env, tile.hud, reset_count=False)
         jpg = self._encode_jpeg(rend.render(), fast=fast)
         tile.frame_id += 1
-        tile.jpeg_bytes = jpg
         with self._lock:
             self._frames[tile.key] = jpg
 
@@ -365,11 +481,50 @@ class GridEngine:
         with self._lock:
             self._frames.clear()
 
-    def _ensure_tile(self, tier: int, seed: int, task_family: str, max_steps: int) -> SeedTile:
-        key = f"T{tier}_s{seed:02d}"
+    @staticmethod
+    def _tile_key(preset: str, seed: int) -> str:
+        prefix = preset.strip()
+        return f"{prefix}_s{seed:02d}" if prefix else f"s{seed:02d}"
+
+    def _ensure_tile(
+        self,
+        seed: int,
+        task_family: str,
+        max_steps: int,
+        factors: dict[str, Any] | None = None,
+        preset: str = "",
+        counterfactual_variant: int | None = None,
+        initial_paused: bool = False,
+    ) -> SeedTile:
+        key = self._tile_key(preset, seed)
         if key in self._tiles:
             return self._tiles[key]
-        cfg = EnvConfig.for_tier(tier, task_family=task_family, max_steps=max(max_steps, 120), debug_markers=True)  # type: ignore[arg-type]
+        variant = counterfactual_variant
+        if variant is None and preset in PRIMARY_PRESETS:
+            preset_seeds = PRIMARY_PRESETS[preset].seeds
+            if seed in preset_seeds:
+                variant = preset_seeds.index(seed) % 2
+        cfg_kwargs: dict[str, Any] = dict(
+            task_family=task_family,
+            max_steps=max(max_steps, 120),
+            debug_markers=True,
+            counterfactual_variant=int(variant or 0),
+        )
+        if isinstance(factors, dict):
+            for k in (
+                "map_knowledge",
+                "facility_size",
+                "battery",
+                "sensor_fault_probability",
+                "mission_deadline",
+                "inspection_targets",
+                "document_noise",
+                "traffic_density",
+                "layout_style",
+            ):
+                if k in factors:
+                    cfg_kwargs[k] = factors[k]
+        cfg = EnvConfig(**cfg_kwargs)
         env = FieldAuditEnv(config=cfg)
         obs, _ = env.reset(seed=seed)
         assert env.model is not None and env.data is not None and env.world is not None
@@ -385,24 +540,20 @@ class GridEngine:
             cam.azimuth = 90.0
             cam.elevation = -58.0
 
-        hud = ViewerHUDState(model_label=self._model_name, mode_label=f"T{tier} s={seed}", show_truth=True)
+        mode_lbl = f"{preset} s={seed}" if preset else f"s={seed}"
+        hud = ViewerHUDState(model_label=self._model_name, mode_label=mode_lbl, show_truth=True)
         hud.record_robot_pos(obs.pose.x, obs.pose.y)
         spawn_payload = {
-            "step": 0,
-            "max_steps": max_steps,
+            "decisions_remaining": max_steps,
+            "sim_time_s": obs.sim_time,
             "battery_pct": obs.battery,
             "cmms_queries_left": obs.doc_queries_remaining,
             "visual_captures_left": obs.snapshots_remaining,
             "pose": obs.pose.model_dump(),
-            "static_site_map": {
-                "rooms": [r.model_dump(exclude={"visited"}) for r in obs.known_rooms],
-                "nominal_doorways": [d.model_dump() for d in obs.static_doorways],
-                "docks": [dk.model_dump() for dk in obs.static_docks],
-            },
+            "initial_map": obs.initial_map,
         }
         tile = SeedTile(
             key=key,
-            tier=tier,
             seed=seed,
             task_family=task_family,
             max_steps=max_steps,
@@ -411,12 +562,14 @@ class GridEngine:
             fast_renderer=fast_renderer,
             cam=cam,
             hud=hud,
+            preset=preset,
             cam_mode=self._global_mode,
             chase_az=math.degrees(obs.pose.yaw) % 360.0,
             room=obs.pose.room_id,
             x=obs.pose.x,
             y=obs.pose.y,
             battery=obs.battery,
+            paused=initial_paused,
             spawn_obs_json=json.dumps(spawn_payload, indent=2),
         )
         self._bind_phys_callback(tile)
@@ -429,11 +582,47 @@ class GridEngine:
 
     def _bind_phys_callback(self, tile: SeedTile) -> None:
         tick = [0]
+        last_frame_ts = [0.0]
+        stride = 3
+        dt_ctrl = tile.env.config.physics_timestep * tile.env.config.nstep
+        sim_dt_per_frame = stride * dt_ctrl
 
         def _on_phys(_m: mujoco.MjModel, _d: mujoco.MjData) -> None:
             tick[0] += 1
-            if tick[0] % 8 == 0:
-                self._render_tile(tile)
+            if tick[0] % stride != 0:
+                return
+            if self._stop.is_set():
+                return
+            with self._lock:
+                pending_cam = self._cam_updates.pop(tile.key, None) or self._cam_updates.pop("all", None)
+                pending_mode = self._mode_updates.pop(tile.key, None) or self._mode_updates.pop("all", None)
+                waiters = list(self._cam_waiters)
+                self._cam_waiters.clear()
+            if pending_mode is not None:
+                self._switch_tile_mode(tile, pending_mode)
+            if pending_cam is not None:
+                az, el, dist, _ = pending_cam
+                tile.cam.azimuth, tile.cam.elevation, tile.cam.distance = az, el, dist
+            if tile.env.controller is not None:
+                tile.battery = round(tile.env.controller.battery, 1)
+                tile.wall_hits = tile.env.controller.wall_collisions
+                tile.ent_hits = tile.env.controller.entity_collisions
+            t0 = time.perf_counter()
+            self._render_tile(tile, fast=(len(self._tiles) > 1))
+            self._publish_state()
+            for ev in waiters:
+                ev.set()
+            target_dt = sim_dt_per_frame / max(tile.speed, 0.25)
+            now = time.perf_counter()
+            if last_frame_ts[0] > 0.0:
+                rem = target_dt - (now - last_frame_ts[0])
+                if rem > 0.002:
+                    self._stop.wait(timeout=min(rem, 0.25))
+            else:
+                rem = target_dt - (now - t0)
+                if rem > 0.002:
+                    self._stop.wait(timeout=min(rem, 0.25))
+            last_frame_ts[0] = time.perf_counter()
 
         tile.env.set_step_callback(_on_phys)
 
@@ -441,31 +630,54 @@ class GridEngine:
         act = st.get("action")
         if not isinstance(act, dict):
             return
-        if act.get("tool") == "navigate_to" and "x" in act and "y" in act:
-            tile.hud.nav_target = (float(act["x"]), float(act["y"]))
-        obs, _rew, _term, _trunc, _info = tile.env.step(json.dumps(act, sort_keys=True))
+        if act.get("tool") == "navigate_to":
+            if act.get("x") is not None and act.get("y") is not None:
+                tile.hud.nav_target = (float(act["x"]), float(act["y"]))
+            elif act.get("room") and tile.env.scene_graph is not None:
+                resolved = tile.env.scene_graph.resolve_semantic_target(str(act["room"]))
+                if resolved is not None:
+                    tile.hud.nav_target = (resolved[1], resolved[2])
+        obs = None
+        if not getattr(tile.env, "_done", False):
+            obs, _rew, _term, _trunc, _info = tile.env.step(json.dumps(act, sort_keys=True))
         tile.applied_step = int(st.get("step", tile.applied_step + 1))
-        tile.room = obs.pose.room_id
-        tile.x, tile.y = obs.pose.x, obs.pose.y
-        tile.battery = round(obs.battery, 1)
-        tile.findings_logged = len(obs.logged_findings)
-        tile.wall_hits = obs.bumper_collisions
-        tile.ent_hits = obs.entity_collisions
-        tile.tool_ok = bool(obs.last_tool_ok)
+        if obs is not None:
+            tile.room = obs.pose.room_id
+            tile.x, tile.y = obs.pose.x, obs.pose.y
+            tile.battery = round(obs.battery, 1)
+            tile.findings_logged = len(obs.logged_findings)
+            tile.wall_hits = obs.bumper_collisions
+            tile.ent_hits = obs.entity_collisions
+            tile.tool_ok = bool(obs.last_tool_ok)
+            res_map = obs.last_tool_result or {}
+        else:
+            tile.room = str(st.get("room") or tile.room)
+            if st.get("battery") is not None:
+                tile.battery = round(float(st["battery"]), 1)
+            tile.tool_ok = bool(st.get("tool_ok", False))
+            res_map = {"error": st.get("error") or "episode_already_ended"}
         tool = str(act.get("tool", "?"))
         args_brief = ", ".join(f"{k}={v}" for k, v in act.items() if k != "tool")
         tile.last_action_str = f"{tool}({args_brief})"
         err = st.get("error")
-        res_map = obs.last_tool_result or {}
         if err:
             tile.last_result_str = f"ERR: {err}"
         else:
-            tile.last_result_str = self._summarize_tool_result(tool, res_map)
+            tile.last_result_str = clip_text(format_tool_result_text(tool, res_map), 340) if res_map else "(empty result)"
         result_json = json.dumps(res_map, indent=2, sort_keys=True, default=str)
         tile.thought = str(st.get("thought") or "")
         tile.latency_ms = float(st.get("latency_ms") or 0.0)
         tile.prompt_tokens = int(st.get("prompt_tokens") or 0)
-        tile.hud.record_step(obs, act, thought=tile.thought)
+        cmeta = _extract_compaction_meta(st)
+        if cmeta["compacted_turns"] > 0:
+            tile.compaction_count += 1
+            tile.last_compacted_step = tile.applied_step
+        if cmeta["compacted_total"] > tile.compacted_total:
+            tile.compacted_total = cmeta["compacted_total"]
+        if cmeta["context_messages"] > 0:
+            tile.context_messages = cmeta["context_messages"]
+        if obs is not None:
+            tile.hud.record_step(obs, act, thought=tile.thought)
         tile.step_history.append(
             {
                 "step": tile.applied_step,
@@ -480,45 +692,19 @@ class GridEngine:
                 "thought": tile.thought,
                 "latency_ms": tile.latency_ms,
                 "prompt_tokens": tile.prompt_tokens,
+                **cmeta,
             }
         )
         if render:
             self._render_tile(tile)
-
-    @staticmethod
-    def _summarize_tool_result(tool: str, res: dict[str, Any]) -> str:
-        """Build an informative summary for every tool (never empty on search/read/lidar/visual!)."""
-        if not res:
-            return "(empty result)"
-        if tool == "search_records":
-            hits = res.get("hits") or []
-            if not hits:
-                return f"0 hits (queries_remaining={res.get('queries_remaining')})"
-            parts = [f"{h.get('doc_id')}: {h.get('title')}" for h in hits]
-            return f"{len(hits)} hits -> " + " | ".join(parts)
-        if tool == "read_record":
-            return f"{res.get('doc_id')} [{res.get('category')} @ {res.get('room_hint')}]: {res.get('title')} — {str(res.get('body', ''))[:220]}"
-        if tool == "scan_lidar":
-            obs_s = [f"{o.get('id')}({o.get('label')} {o.get('distance_m')}m)" for o in (res.get("obstacles") or [])]
-            fix_s = [f"{f.get('entity_id')}={f.get('state')}@{f.get('x')},{f.get('y')}" for f in (res.get("fixtures") or [])]
-            mov_s = [f"{m.get('moving_entity')}@{m.get('room_id')}({m.get('distance_m')}m)" for m in (res.get("moving_entities") or [])]
-            warns = res.get("warnings") or []
-            return f"room={res.get('room_id')} | fixtures=[{', '.join(fix_s) or 'none'}] | obstacles=[{', '.join(obs_s) or 'none'}] | moving=[{', '.join(mov_s) or 'none'}]" + (f" | WARN: {'; '.join(warns)}" if warns else "")
-        if tool == "inspect_visual":
-            objs = [f"{o.get('label')}({o.get('ocr') or o.get('detail') or ''})" for o in (res.get("objects") or [])]
-            return f"id={res.get('reading_id')} lux={res.get('lux')} | objects=[{', '.join(objs) or 'none'}]"
-        if tool == "log_inspection_finding":
-            return f"proof_valid={res.get('physical_proof_valid')} ({res.get('proof_detail')})"
-        if tool == "query_comms":
-            return f"{res.get('target_id')} @ {res.get('speaker_room')}: {res.get('reply')}"
-        return ", ".join(f"{k}={v}" for k, v in res.items())[:340]
 
     def _seek_tile(self, tile: SeedTile, target_step: int) -> None:
         st_list = self._raw_steps_cache.get(tile.key, [])
         target_step = max(0, min(target_step, len(st_list)))
         tile.env.set_step_callback(None)
         obs, _ = tile.env.reset(seed=tile.seed)
-        tile.hud = ViewerHUDState(model_label=self._model_name, mode_label=f"T{tile.tier} s={tile.seed}", show_truth=True)
+        mode_lbl = f"{tile.preset} s={tile.seed}" if tile.preset else f"s={tile.seed}"
+        tile.hud = ViewerHUDState(model_label=self._model_name, mode_label=mode_lbl, show_truth=True)
         tile.hud.record_robot_pos(obs.pose.x, obs.pose.y)
         tile.applied_step = 0
         tile.room = obs.pose.room_id
@@ -530,6 +716,10 @@ class GridEngine:
         tile.last_action_str = "reset (step 0)"
         tile.last_result_str = ""
         tile.thought = ""
+        tile.compaction_count = 0
+        tile.compacted_total = 0
+        tile.last_compacted_step = None
+        tile.context_messages = 0
         tile.step_history.clear()
         for st in st_list[:target_step]:
             self._apply_step(tile, st, render=False)
@@ -546,10 +736,20 @@ class GridEngine:
                 comp_rewards.append(t.reward)
                 if t.status == "EXACT_PASS":
                     exact_passes += 1
+            raw_steps = self._raw_steps_cache.get(t.key, [])
+            model_ms = (
+                sum(float(step.get("latency_ms") or 0.0) for step in t.step_history)
+                if t.step_history
+                else sum(float(step.get("latency_ms") or 0.0) for step in raw_steps)
+            )
+            logged_compactions = sum(1 for step in raw_steps if int(step.get("compacted_turns") or 0) > 0)
+            logged_compacted_total = max((int(step.get("compacted_total") or 0) for step in raw_steps), default=0)
+            comp_count = t.compaction_count if t.step_history else logged_compactions
+            comp_total = t.compacted_total if t.step_history else logged_compacted_total
             tiles_out.append(
                 {
                     "key": t.key,
-                    "tier": t.tier,
+                    "preset": t.preset,
                     "seed": t.seed,
                     "task_family": t.task_family,
                     "step": t.applied_step,
@@ -558,7 +758,7 @@ class GridEngine:
                     "frame_id": t.frame_id,
                     "status": t.status,
                     "core_pass": t.core_pass,
-                    "model_time_ms": sum(step["latency_ms"] for step in t.step_history),
+                    "model_time_ms": model_ms,
                     "paused": t.paused,
                     "speed": t.speed,
                     "reward": t.reward,
@@ -578,6 +778,12 @@ class GridEngine:
                     "thought": t.thought,
                     "latency_ms": t.latency_ms,
                     "prompt_tokens": t.prompt_tokens,
+                    "compaction_count": comp_count,
+                    "compacted_total": comp_total,
+                    "logged_compaction_count": logged_compactions,
+                    "logged_compacted_total": logged_compacted_total,
+                    "last_compacted_step": t.last_compacted_step,
+                    "context_messages": t.context_messages,
                     "cam_az": round(float(t.cam.azimuth), 1),
                     "cam_el": round(float(t.cam.elevation), 1),
                     "cam_dist": round(float(t.cam.distance), 2),
@@ -585,10 +791,14 @@ class GridEngine:
                 }
             )
         mean_r = (sum(comp_rewards) / len(comp_rewards)) if comp_rewards else 0.0
+        try:
+            active_name = self.log_path.resolve().relative_to(self.log_dir.resolve()).as_posix()
+        except ValueError:
+            active_name = self.log_path.name
         with self._lock:
             self._state_snapshot = {
                 "model": self._model_name,
-                "log_name": self.log_path.name,
+                "log_name": active_name,
                 "total_episodes": self._total_episodes,
                 "completed_count": len(comp_rewards),
                 "exact_pass_count": exact_passes,
@@ -600,15 +810,15 @@ class GridEngine:
     def _read_jsonl(self) -> list[dict[str, Any]]:
         return list(iter_jsonl(self.log_path))
 
-    def _parse_steps_and_done(self, rows: list[dict[str, Any]]) -> tuple[dict[tuple[int, int], list[dict[str, Any]]], dict[tuple[int, int], dict[str, Any]]]:
-        steps_by_key: dict[tuple[int, int], list[dict[str, Any]]] = {}
-        done_records: dict[tuple[int, int], dict[str, Any]] = {}
+    def _parse_steps_and_done(self, rows: list[dict[str, Any]]) -> tuple[dict[tuple[str, int], list[dict[str, Any]]], dict[tuple[str, int], dict[str, Any]]]:
+        steps_by_key: dict[tuple[str, int], list[dict[str, Any]]] = {}
+        done_records: dict[tuple[str, int], dict[str, Any]] = {}
 
         run_start = next((r for r in rows if r.get("event") == "run_start"), None)
         if run_start is not None:
             self._model_name = str(run_start.get("model", self._model_name))
             self._total_episodes = 1
-            tier = int(run_start.get("tier", 2))
+            preset = str(run_start.get("preset", ""))
             seed = int(run_start.get("seed", 42))
             fam = str(run_start.get("task_family", "auto"))
             turns = []
@@ -618,7 +828,7 @@ class GridEngine:
                     env_d = r.get("env", {})
                     turns.append(
                         {
-                            "tier": tier,
+                            "preset": preset,
                             "seed": seed,
                             "task_family": fam,
                             "max_steps": 60,
@@ -627,17 +837,22 @@ class GridEngine:
                             "thought": llm.get("thought", ""),
                             "latency_ms": llm.get("latency_ms", 0.0),
                             "prompt_tokens": llm.get("prompt_tokens", 0),
+                            "compacted_turns": llm.get("compacted_turns", 0),
+                            "compacted_total": llm.get("compacted_total", 0),
+                            "context_messages": llm.get("context_messages", 0),
+                            "memory_block": llm.get("memory_block", ""),
+                            "prompt_json": llm.get("prompt_json", ""),
                             "tool_ok": env_d.get("tool_ok", True),
                             "error": None if env_d.get("tool_ok", True) else str((env_d.get("tool_result") or {}).get("error") or (env_d.get("tool_result") or {}).get("status") or ""),
                         }
                     )
             if turns:
-                steps_by_key[(tier, seed)] = turns
+                steps_by_key[(preset, seed)] = turns
             rs = next((r for r in rows if r.get("event") == "run_summary"), None)
             if rs is not None:
                 self._eval_done = True
                 ver = rs.get("verifier") or {}
-                done_records[(tier, seed)] = {
+                done_records[(preset, seed)] = {
                     "steps": len(turns),
                     "full_reward": ver.get("total_reward", 0.0),
                     "full_exact_pass": ver.get("exact_pass", False),
@@ -657,19 +872,32 @@ class GridEngine:
             elif ev == "eval_summary":
                 self._eval_done = True
             elif ev == "ep_step":
-                k = (int(r["tier"]), int(r["seed"]))
-                steps_by_key.setdefault(k, []).append(r)
-            elif ev is None and "tier" in r and "seed" in r and "error" not in r:
-                k = (int(r["tier"]), int(r["seed"]))
+                k = (str(r.get("preset", "")), int(r["seed"]))
+                step_num = int(r.get("step", 0))
+                self._eval_done = False
+                if k in done_records and "error" in done_records[k]:
+                    done_records.pop(k, None)
+                if step_num == 1 and k in steps_by_key:
+                    steps_by_key[k] = [r]
+                    done_records.pop(k, None)
+                else:
+                    lst = steps_by_key.setdefault(k, [])
+                    if not lst or step_num > int(lst[-1].get("step", 0)):
+                        lst.append(r)
+            elif ev is None and "seed" in r:
+                preset = str(r.get("preset", ""))
+                k = (preset, int(r["seed"]))
                 done_records[k] = r
                 if self._model_name == "unknown":
                     self._model_name = str((r.get("llm") or {}).get("model", self._model_name))
-                if k not in steps_by_key and isinstance(r.get("turns"), list):
+                if "error" not in r and k not in steps_by_key and isinstance(r.get("turns"), list):
                     steps_by_key[k] = [
                         {
-                            "tier": r["tier"],
                             "seed": r["seed"],
                             "task_family": r["task_family"],
+                            "preset": preset,
+                            "counterfactual_variant": r.get("counterfactual_variant"),
+                            "factors": r.get("factors"),
                             "max_steps": max(55, int(r.get("steps", len(r["turns"])))),
                             **t,
                         }
@@ -680,6 +908,15 @@ class GridEngine:
     def _loop(self) -> None:
         try:
             while not self._stop.is_set():
+                try:
+                    self._loop_tick()
+                except Exception as exc:
+                    console.print(f"[bold red][live_grid] renderer tick error: {type(exc).__name__}: {exc}[/bold red]")
+                    self._wake.wait(timeout=0.25)
+        finally:
+            self._close_all_tiles()
+
+    def _loop_tick(self) -> None:
                 self._wake.clear()
 
                 with self._lock:
@@ -726,7 +963,7 @@ class GridEngine:
                     self._publish_state()
                     for ev in cam_waiters:
                         ev.set()
-                    continue
+                    return
                 for ev in cam_waiters:
                     ev.set()
 
@@ -752,14 +989,17 @@ class GridEngine:
                     self._log_stat_sig = sig
                 steps_by_key, done_records = self._parsed_cache
 
-                for (tier, seed), st_list in sorted(steps_by_key.items()):
+                for (preset, seed), st_list in sorted(steps_by_key.items()):
                     st_list.sort(key=lambda x: int(x.get("step", 0)))
                     first = st_list[0]
                     tile = self._ensure_tile(
-                        tier,
                         seed,
                         str(first.get("task_family", "auto")),
                         int(first.get("max_steps", 55)),
+                        factors=first.get("factors"),
+                        preset=preset or str(first.get("preset", "")),
+                        counterfactual_variant=first.get("counterfactual_variant"),
+                        initial_paused=self._eval_done or ((preset, seed) in done_records),
                     )
                     tile.total_logged_steps = len(st_list)
                     self._raw_steps_cache[tile.key] = st_list
@@ -771,10 +1011,22 @@ class GridEngine:
                     self._ctrl_waiters.clear()
                 did_work = False
                 for cmd in cmds:
-                    tile = self._tiles.get(str(cmd.get("key", "")))
+                    target_key = str(cmd.get("key", ""))
+                    act = str(cmd.get("action", ""))
+                    if target_key == "all":
+                        for t in self._tiles.values():
+                            if act == "pause":
+                                t.paused = True
+                            elif act == "play":
+                                t.paused = False
+                            elif act == "restart":
+                                t.paused = False
+                                self._seek_tile(t, 0)
+                                did_work = True
+                        continue
+                    tile = self._tiles.get(target_key)
                     if tile is None:
                         continue
-                    act = str(cmd.get("action", ""))
                     if act == "pause":
                         tile.paused = True
                     elif act == "play":
@@ -806,10 +1058,10 @@ class GridEngine:
                     ev.set()
 
                 now = time.perf_counter()
-                for (tier, seed), st_list in sorted(steps_by_key.items()):
+                for (preset, seed), st_list in sorted(steps_by_key.items()):
                     if self._wake.is_set():
                         break
-                    tile = self._tiles.get(f"T{tier}_s{seed:02d}")
+                    tile = self._tiles.get(self._tile_key(preset, seed))
                     if tile is None:
                         continue
                     if not tile.paused:
@@ -821,24 +1073,33 @@ class GridEngine:
                                 tile.last_advance_ts = time.perf_counter()
                                 did_work = True
 
-                    drec = done_records.get((tier, seed))
-                    if drec is not None and tile.applied_step >= int(drec.get("steps", 0)):
-                        tile.core_pass = drec.get("core_pass", drec.get("full_exact_pass"))
-                        tile.reward = float(drec.get("full_reward", 0.0))
-                        tile.stage_scores = drec.get("stage_scores")
-                        tile.tp_str = f"{drec.get('tp', 0)}/{drec.get('total_hazards', 0)}"
-                        tile.mitigated_str = "yes" if drec.get("mitigated") else "no"
-                        if drec.get("full_exact_pass"):
-                            tile.status = "EXACT_PASS"
-                        elif drec.get("core_pass"):
-                            tile.status = "CORE_PASS"
+                    drec = done_records.get((preset, seed))
+                    if drec is not None:
+                        if "error" in drec:
+                            tile.status = "ERROR"
+                            tile.reward = None
+                            tile.core_pass = False
+                            if tile.applied_step >= len(st_list):
+                                tile.last_result_str = f"ERR: {clip_text(str(drec.get('error')), 160)}"
                         else:
-                            tile.status = "FAIL"
+                            tile.core_pass = drec.get("core_pass", drec.get("full_exact_pass"))
+                            tile.reward = float(drec.get("full_reward", 0.0))
+                            tile.stage_scores = drec.get("stage_scores")
+                            tile.tp_str = f"{drec.get('tp', 0)}/{drec.get('total_hazards', 0)}"
+                            tile.mitigated_str = "yes" if drec.get("mitigated") else "no"
+                            if drec.get("full_exact_pass"):
+                                tile.status = "EXACT_PASS"
+                            elif drec.get("core_pass"):
+                                tile.status = "CORE_PASS"
+                            else:
+                                tile.status = "FAIL"
+                    elif tile.status in ("ERROR", "FAIL", "CORE_PASS", "EXACT_PASS"):
+                        tile.status = "LIVE"
+                        tile.reward = None
+                        tile.core_pass = None
 
                 self._publish_state()
                 self._wake.wait(timeout=0.04 if did_work else 0.15)
-        finally:
-            self._close_all_tiles()
 
 
 def main() -> int:
@@ -869,6 +1130,12 @@ def main() -> int:
         def log_message(self, format: str, *a: Any) -> None:
             return
 
+        def _write_bytes(self, data: bytes) -> None:
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
+
         def _send_json(self, obj: Any) -> None:
             body = json.dumps(obj).encode("utf-8")
             self.send_response(HTTPStatus.OK)
@@ -876,7 +1143,7 @@ def main() -> int:
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            self._write_bytes(body)
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
@@ -886,7 +1153,7 @@ def main() -> int:
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body)
+                self._write_bytes(body)
                 return
             if parsed.path == "/api/logs":
                 self._send_json(list_available_logs(log_dir))
@@ -913,7 +1180,7 @@ def main() -> int:
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(jpg)))
                 self.end_headers()
-                self.wfile.write(jpg)
+                self._write_bytes(jpg)
                 return
             self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -954,7 +1221,11 @@ def main() -> int:
                 return
             self.send_error(HTTPStatus.NOT_FOUND)
 
-    srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    class GridHTTPServer(ThreadingHTTPServer):
+        request_queue_size = 64
+        daemon_threads = True
+
+    srv = GridHTTPServer((args.host, args.port), Handler)
     console.print(
         f"[bold cyan]FieldAudit-RL 3D Eval Inspector[/bold cyan]\n"
         f"  Open in browser: [bold green]http://{args.host}:{args.port}[/bold green]\n"

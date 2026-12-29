@@ -16,8 +16,18 @@ TRACK_HALF_WIDTH = 0.21
 CHASSIS_Z = WHEEL_RADIUS
 
 
+def wrap_angle(rad: float) -> float:
+    return math.atan2(math.sin(rad), math.cos(rad))
+
+
 def yaw_to_quat(yaw: float) -> list[float]:
     return [math.cos(yaw * 0.5), 0.0, 0.0, math.sin(yaw * 0.5)]
+
+
+def yaw_pitch_to_quat(yaw: float, pitch: float) -> list[float]:
+    cz, sz = math.cos(yaw * 0.5), math.sin(yaw * 0.5)
+    cp, sp = math.cos(pitch * 0.5), math.sin(pitch * 0.5)
+    return [cz * cp, -sz * sp, cz * sp, sz * cp]
 
 
 def build_mujoco_spec(
@@ -42,9 +52,10 @@ def build_mujoco_spec(
 
     spec.visual.global_.offwidth = 1280
     spec.visual.global_.offheight = 720
-    spec.visual.headlight.diffuse = [0.65, 0.65, 0.68]
-    spec.visual.headlight.ambient = [0.35, 0.35, 0.38]
-    spec.visual.headlight.specular = [0.1, 0.1, 0.1]
+    spec.visual.quality.shadowsize = 2048
+    spec.visual.headlight.diffuse = [0.48, 0.50, 0.54]
+    spec.visual.headlight.ambient = [0.24, 0.26, 0.30]
+    spec.visual.headlight.specular = [0.35, 0.35, 0.38]
 
     spec.add_texture(
         name="skybox_tex",
@@ -61,26 +72,47 @@ def build_mujoco_spec(
         builtin=mujoco.mjtBuiltin.mjBUILTIN_CHECKER,
         mark=mujoco.mjtMark.mjMARK_EDGE,
         rgb1=[0.24, 0.27, 0.31],
-        rgb2=[0.20, 0.23, 0.27],
-        markrgb=[0.35, 0.40, 0.46],
+        rgb2=[0.19, 0.22, 0.26],
+        markrgb=[0.34, 0.39, 0.45],
         width=256,
         height=256,
     )
     floor_mat = spec.add_material(
-        name="floor_mat", texuniform=True, texrepeat=[1.0, 1.0], reflectance=0.08
+        name="floor_mat", texuniform=True, texrepeat=[1.0, 1.0], reflectance=0.12, specular=0.35, shininess=0.4
     )
     floor_mat.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = "floor_tex"
 
-    spec.add_material(name="wall_mat", rgba=[0.50, 0.54, 0.60, 1.0], roughness=0.7)
-    spec.add_material(name="rack_mat", rgba=[0.26, 0.30, 0.36, 1.0], roughness=0.6)
-    spec.add_material(name="debris_mat", rgba=[0.88, 0.48, 0.12, 1.0], roughness=0.5)
-    spec.add_material(name="chassis_mat", rgba=[0.14, 0.36, 0.68, 1.0], roughness=0.35)
-    spec.add_material(name="bumper_mat", rgba=[0.95, 0.76, 0.12, 1.0], roughness=0.4)
-    spec.add_material(name="wheel_mat", rgba=[0.12, 0.13, 0.15, 1.0], roughness=0.8)
-    spec.add_material(name="sensor_mat", rgba=[0.10, 0.85, 0.95, 1.0], emission=0.4)
-    spec.add_material(name="puddle_mat", rgba=[0.14, 0.55, 0.88, 0.65], reflectance=0.45)
-    spec.add_material(name="valve_mat", rgba=[0.85, 0.15, 0.15, 1.0], roughness=0.3)
-    spec.add_material(name="door_mat", rgba=[0.22, 0.44, 0.58, 0.92], roughness=0.4)
+    spec.add_texture(
+        name="wall_tex",
+        type=mujoco.mjtTexture.mjTEXTURE_2D,
+        builtin=mujoco.mjtBuiltin.mjBUILTIN_GRADIENT,
+        mark=mujoco.mjtMark.mjMARK_RANDOM,
+        rgb1=[0.54, 0.58, 0.63],
+        rgb2=[0.41, 0.45, 0.50],
+        markrgb=[0.48, 0.51, 0.56],
+        random=0.06,
+        width=256,
+        height=256,
+    )
+    wall_mat = spec.add_material(
+        name="wall_mat", texuniform=True, texrepeat=[1.5, 1.0], specular=0.22, shininess=0.25, roughness=0.72
+    )
+    wall_mat.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = "wall_tex"
+
+    spec.add_material(name="rack_mat", rgba=[0.24, 0.28, 0.34, 1.0], specular=0.45, shininess=0.45, roughness=0.55)
+    spec.add_material(name="debris_mat", rgba=[0.88, 0.46, 0.10, 1.0], specular=0.35, shininess=0.4, roughness=0.48)
+    spec.add_material(name="chassis_mat", rgba=[0.14, 0.36, 0.68, 1.0], specular=0.65, shininess=0.65, roughness=0.30)
+    spec.add_material(name="bumper_mat", rgba=[0.95, 0.76, 0.12, 1.0], specular=0.45, shininess=0.5, roughness=0.38)
+    spec.add_material(name="wheel_mat", rgba=[0.12, 0.13, 0.15, 1.0], roughness=0.82)
+    spec.add_material(name="sensor_mat", rgba=[0.10, 0.85, 0.95, 1.0], emission=0.45, specular=0.8, shininess=0.8)
+    spec.add_material(name="puddle_mat", rgba=[0.10, 0.46, 0.82, 0.72], reflectance=0.65, specular=0.95, shininess=0.95, roughness=0.05)
+    spec.add_material(name="valve_mat", rgba=[0.86, 0.14, 0.14, 1.0], specular=0.65, shininess=0.7, roughness=0.28)
+    spec.add_material(name="door_mat", rgba=[0.20, 0.44, 0.60, 0.96], specular=0.55, shininess=0.55, roughness=0.38)
+    spec.add_material(name="chrome_mat", rgba=[0.86, 0.90, 0.94, 1.0], reflectance=0.68, specular=0.98, shininess=0.98, roughness=0.06)
+    spec.add_material(name="glass_mat", rgba=[0.52, 0.84, 0.96, 0.34], specular=0.98, shininess=0.96, roughness=0.04)
+    spec.add_material(name="copper_mat", rgba=[0.84, 0.44, 0.18, 1.0], specular=0.85, shininess=0.82, roughness=0.22)
+    spec.add_material(name="enamel_mat", rgba=[0.22, 0.36, 0.46, 1.0], specular=0.50, shininess=0.55, roughness=0.36)
+    spec.add_material(name="placard_mat", rgba=[0.95, 0.80, 0.12, 1.0], specular=0.30, shininess=0.35, roughness=0.45)
 
     min_x, max_x, min_y, max_y = world.bounds
     cx = 0.5 * (min_x + max_x)
@@ -89,16 +121,20 @@ def build_mujoco_spec(
 
     spec.worldbody.add_light(
         name="sun_main",
-        pos=[cx, cy, max(7.0, span * 0.9)],
-        dir=[0.15, 0.2, -1.0],
-        diffuse=[0.75, 0.75, 0.75],
+        pos=[cx + span * 0.25, cy - span * 0.25, max(7.5, span * 0.95)],
+        dir=[-0.22, 0.26, -1.0],
+        diffuse=[0.85, 0.83, 0.78],
+        specular=[0.55, 0.55, 0.55],
+        castshadow=True,
         type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
     )
     spec.worldbody.add_light(
         name="fill_light",
-        pos=[cx - span * 0.5, cy - span * 0.5, 5.5],
-        dir=[0.3, 0.3, -1.0],
-        diffuse=[0.30, 0.32, 0.36],
+        pos=[cx - span * 0.5, cy + span * 0.4, 5.5],
+        dir=[0.35, -0.25, -1.0],
+        diffuse=[0.28, 0.33, 0.42],
+        specular=[0.18, 0.20, 0.24],
+        castshadow=False,
         type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
     )
     spec.worldbody.add_geom(
@@ -124,6 +160,29 @@ def build_mujoco_spec(
         fovy=48.0,
     )
 
+    for surf in world.floor_surfaces:
+        if surf.shape == "cylinder":
+            spec.worldbody.add_geom(
+                name=surf.name,
+                type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                pos=[surf.x, surf.y, surf.z],
+                size=[surf.half_x, surf.half_z, 0.0],
+                rgba=list(surf.rgba),
+                friction=[1.1, 0.02, 0.01],
+                solref=[0.005, 1.0],
+            )
+        else:
+            spec.worldbody.add_geom(
+                name=surf.name,
+                type=mujoco.mjtGeom.mjGEOM_BOX,
+                pos=[surf.x, surf.y, surf.z],
+                quat=yaw_pitch_to_quat(surf.yaw, surf.pitch),
+                size=[surf.half_x, surf.half_y, surf.half_z],
+                rgba=list(surf.rgba),
+                friction=[1.1, 0.02, 0.01],
+                solref=[0.005, 1.0],
+            )
+
     for room in world.rooms:
         if room.room_id == "R0":
             rgba = [0.16, 0.48, 0.30, 0.48]
@@ -131,23 +190,38 @@ def build_mujoco_spec(
             rgba = [0.78, 0.62, 0.12, 0.22]
         elif room.is_dark:
             rgba = [0.06, 0.07, 0.10, 0.60]
+        elif room.elevation_z > 0.04:
+            rgba = [0.22, 0.48, 0.68, 0.32]
         else:
             rgba = [0.28, 0.34, 0.42, 0.22]
-        spec.worldbody.add_geom(
-            name=f"pad_{room.room_id}",
-            type=mujoco.mjtGeom.mjGEOM_BOX,
-            pos=[room.center_x, room.center_y, 0.002],
-            size=[1.95 if room.is_agv_lane else 0.48, 0.55 if room.is_agv_lane else 0.48, 0.002],
-            rgba=rgba,
-            contype=0,
-            conaffinity=0,
-        )
+        z_pad = room.elevation_z + 0.003
+        if room.shape in ("round", "cave"):
+            spec.worldbody.add_geom(
+                name=f"pad_{room.room_id}",
+                type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                pos=[room.center_x, room.center_y, z_pad],
+                size=[room.radius * 0.78, 0.003, 0.0],
+                rgba=rgba,
+                contype=0,
+                conaffinity=0,
+            )
+        else:
+            spec.worldbody.add_geom(
+                name=f"pad_{room.room_id}",
+                type=mujoco.mjtGeom.mjGEOM_BOX,
+                pos=[room.center_x, room.center_y, z_pad],
+                size=[1.95 if (room.is_agv_lane and world.layout_style == "grid") else 0.72, 0.55 if (room.is_agv_lane and world.layout_style == "grid") else 0.72, 0.003],
+                rgba=rgba,
+                contype=0,
+                conaffinity=0,
+            )
 
     for dock in world.docks:
+        dz = world.room_map[dock.room_id].elevation_z if dock.room_id in world.room_map else 0.0
         spec.worldbody.add_geom(
             name=f"dock_pad_{dock.dock_id}",
             type=mujoco.mjtGeom.mjGEOM_BOX,
-            pos=[dock.x, dock.y, 0.012],
+            pos=[dock.x, dock.y, dz + 0.012],
             size=[0.36, 0.36, 0.012],
             rgba=[0.12, 0.78, 0.42, 0.9],
             contype=0,
@@ -156,31 +230,43 @@ def build_mujoco_spec(
         spec.worldbody.add_geom(
             name=f"dock_post_{dock.dock_id}",
             type=mujoco.mjtGeom.mjGEOM_BOX,
-            pos=[dock.x - 0.32, dock.y, 0.30],
+            pos=[dock.x - 0.32, dock.y, dz + 0.30],
             size=[0.07, 0.24, 0.30],
             rgba=[0.18, 0.24, 0.28, 1.0],
         )
 
     for w in world.walls:
-        spec.worldbody.add_geom(
-            name=w.name,
-            type=mujoco.mjtGeom.mjGEOM_BOX,
-            pos=[w.x, w.y, w.height * 0.5],
-            size=[w.half_x, w.half_y, w.height * 0.5],
-            material="wall_mat",
-            group=1,
-            solref=[0.005, 1.0],
-        )
+        w_kw: dict[str, object] = {
+            "name": w.name,
+            "type": mujoco.mjtGeom.mjGEOM_BOX,
+            "pos": [w.x, w.y, w.z_base + w.height * 0.5],
+            "size": [w.half_x, w.half_y, w.height * 0.5],
+            "group": 1,
+            "solref": [0.005, 1.0],
+        }
+        if abs(w.yaw) > 1e-6:
+            w_kw["quat"] = yaw_to_quat(w.yaw)
+        if w.rgba is not None:
+            w_kw["rgba"] = list(w.rgba)
+        else:
+            w_kw["material"] = "wall_mat"
+        spec.worldbody.add_geom(**w_kw)
 
     for door in world.doorways:
         if not (door.motorized and door.door_id):
             continue
-        hx = door.width * 0.43 if door.orientation == "horizontal" else 0.055
-        hy = 0.055 if door.orientation == "horizontal" else door.width * 0.43
+        if abs(door.yaw) > 1e-6:
+            hx, hy = door.width * 0.43, 0.055
+            d_quat = yaw_to_quat(door.yaw)
+        else:
+            hx = door.width * 0.43 if door.orientation == "horizontal" else 0.055
+            hy = 0.055 if door.orientation == "horizontal" else door.width * 0.43
+            d_quat = [1.0, 0.0, 0.0, 0.0]
         lift_max = cfg.wall_height + 0.15
         dbody = spec.worldbody.add_body(
             name=f"body_{door.door_id}",
-            pos=[door.x, door.y, cfg.wall_height * 0.48],
+            pos=[door.x, door.y, door.z_base + cfg.wall_height * 0.48],
+            quat=d_quat,
             gravcomp=1.0,
         )
         dbody.add_joint(
@@ -216,28 +302,43 @@ def build_mujoco_spec(
         act.biasprm[2] = -24.0
 
     for obs in world.static_obstacles:
-        spec.worldbody.add_geom(
-            name=f"static_{obs.obstacle_id}",
-            type=mujoco.mjtGeom.mjGEOM_BOX,
-            pos=[obs.x, obs.y, obs.height * 0.5],
-            size=[obs.half_x, obs.half_y, obs.height * 0.5],
-            material="rack_mat",
-            solref=[0.005, 1.0],
-        )
+        oz = obs.z_base if obs.z_base != 0.0 else (world.room_map[obs.room_id].elevation_z if obs.room_id in world.room_map else 0.0)
+        if obs.shape == "cylinder":
+            spec.worldbody.add_geom(
+                name=f"static_{obs.obstacle_id}",
+                type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                pos=[obs.x, obs.y, oz + obs.height * 0.5],
+                size=[obs.half_x, obs.height * 0.5, 0.0],
+                rgba=[0.36, 0.38, 0.42, 1.0] if "column" in obs.label else [0.34, 0.31, 0.29, 1.0],
+                solref=[0.005, 1.0],
+            )
+        else:
+            o_kw: dict[str, object] = {
+                "name": f"static_{obs.obstacle_id}",
+                "type": mujoco.mjtGeom.mjGEOM_BOX,
+                "pos": [obs.x, obs.y, oz + obs.height * 0.5],
+                "size": [obs.half_x, obs.half_y, obs.height * 0.5],
+                "material": "rack_mat",
+                "solref": [0.005, 1.0],
+            }
+            if abs(obs.yaw) > 1e-6:
+                o_kw["quat"] = yaw_to_quat(obs.yaw)
+            spec.worldbody.add_geom(**o_kw)
 
     for mech in world.mechanisms:
+        mz = world.room_map[mech.room_id].elevation_z if mech.room_id in world.room_map else 0.0
         if mech.mechanism_type == "valve":
             spec.worldbody.add_geom(
                 name=f"mech_{mech.entity_id}_pipe",
                 type=mujoco.mjtGeom.mjGEOM_CYLINDER,
-                pos=[mech.x, mech.y, 0.22],
+                pos=[mech.x, mech.y, mz + 0.22],
                 size=[0.06, 0.22, 0.0],
                 rgba=[0.42, 0.46, 0.52, 1.0],
                 contype=0,
                 conaffinity=0,
             )
             vbody = spec.worldbody.add_body(
-                name=f"body_{mech.entity_id}", pos=[mech.x, mech.y, 0.46]
+                name=f"body_{mech.entity_id}", pos=[mech.x, mech.y, mz + 0.46]
             )
             vbody.add_joint(
                 name=f"jnt_{mech.entity_id}",
@@ -282,50 +383,219 @@ def build_mujoco_spec(
             act.biasprm[2] = -2.0
         elif mech.mechanism_type == "exhaust_fan":
             spec.worldbody.add_geom(
-                name=f"mech_{mech.entity_id}",
+                name=f"mech_{mech.entity_id}_stand",
                 type=mujoco.mjtGeom.mjGEOM_CYLINDER,
-                pos=[mech.x, mech.y, 0.45],
-                size=[0.18, 0.08, 0.0],
-                rgba=[0.22, 0.65, 0.78, 1.0],
+                pos=[mech.x, mech.y, mz + 0.18],
+                size=[0.07, 0.18, 0.0],
+                material="rack_mat",
                 contype=0,
                 conaffinity=0,
             )
+            spec.worldbody.add_geom(
+                name=f"mech_{mech.entity_id}",
+                type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                pos=[mech.x, mech.y, mz + 0.48],
+                quat=[math.sqrt(0.5), 0.0, math.sqrt(0.5), 0.0],
+                size=[0.21, 0.10, 0.0],
+                rgba=[0.18, 0.52, 0.66, 1.0],
+                contype=0,
+                conaffinity=0,
+            )
+            for b_i, b_ang in enumerate((0.0, math.pi * 0.5)):
+                spec.worldbody.add_geom(
+                    name=f"mech_{mech.entity_id}_blade_{b_i}",
+                    type=mujoco.mjtGeom.mjGEOM_BOX,
+                    pos=[mech.x, mech.y, mz + 0.48],
+                    quat=[math.cos(b_ang * 0.5), math.sin(b_ang * 0.5), 0.0, 0.0],
+                    size=[0.12, 0.16, 0.025],
+                    rgba=[0.14, 0.17, 0.20, 1.0],
+                    contype=0,
+                    conaffinity=0,
+                )
         elif mech.mechanism_type == "breaker":
+            spec.worldbody.add_geom(
+                name=f"mech_{mech.entity_id}_pedestal",
+                type=mujoco.mjtGeom.mjGEOM_BOX,
+                pos=[mech.x, mech.y, mz + 0.14],
+                size=[0.08, 0.10, 0.14],
+                material="rack_mat",
+                contype=0,
+                conaffinity=0,
+            )
             spec.worldbody.add_geom(
                 name=f"mech_{mech.entity_id}",
                 type=mujoco.mjtGeom.mjGEOM_BOX,
-                pos=[mech.x, mech.y, 0.45],
-                size=[0.11, 0.16, 0.22],
-                rgba=[0.88, 0.20, 0.14, 1.0],
+                pos=[mech.x, mech.y, mz + 0.46],
+                size=[0.12, 0.18, 0.22],
+                material="valve_mat",
                 contype=0,
                 conaffinity=0,
             )
             spec.worldbody.add_geom(
                 name=f"mech_{mech.entity_id}_handle",
                 type=mujoco.mjtGeom.mjGEOM_BOX,
-                pos=[mech.x, mech.y, 0.52],
-                size=[0.13, 0.04, 0.04],
-                rgba=[0.98, 0.88, 0.12, 1.0],
+                pos=[mech.x, mech.y, mz + 0.53],
+                size=[0.15, 0.045, 0.045],
+                material="placard_mat",
                 contype=0,
                 conaffinity=0,
             )
         else:
             spec.worldbody.add_geom(
+                name=f"mech_{mech.entity_id}_post",
+                type=mujoco.mjtGeom.mjGEOM_BOX,
+                pos=[mech.x, mech.y, mz + 0.18],
+                size=[0.05, 0.05, 0.18],
+                material="rack_mat",
+                contype=0,
+                conaffinity=0,
+            )
+            spec.worldbody.add_geom(
                 name=f"mech_{mech.entity_id}",
                 type=mujoco.mjtGeom.mjGEOM_BOX,
-                pos=[mech.x, mech.y, 0.45],
-                size=[0.08, 0.14, 0.16],
-                rgba=[0.85, 0.85, 0.25, 1.0],
+                pos=[mech.x, mech.y, mz + 0.45],
+                size=[0.09, 0.14, 0.16],
+                material="placard_mat",
                 contype=0,
                 conaffinity=0,
             )
 
     for hz in world.hazards:
+        hz_z = world.room_map[hz.room_id].elevation_z if hz.room_id in world.room_map else 0.0
+        # Grounded realistic industrial equipment prop per hazard surface_finish / fault_code (visual-only)
+        if hz.surface_finish == "bare_stainless":
+            for s_i, sx in enumerate((-0.24, 0.24)):
+                spec.worldbody.add_geom(
+                    name=f"eq_{hz.hazard_id}_saddle_{s_i}",
+                    type=mujoco.mjtGeom.mjGEOM_BOX,
+                    pos=[hz.x + sx, hz.y, hz_z + 0.14],
+                    size=[0.045, 0.12, 0.14],
+                    material="rack_mat",
+                    contype=0,
+                    conaffinity=0,
+                )
+            spec.worldbody.add_geom(
+                name=f"eq_{hz.hazard_id}_pipe",
+                type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                pos=[hz.x, hz.y, hz_z + 0.34],
+                quat=[math.sqrt(0.5), 0.0, math.sqrt(0.5), 0.0],
+                size=[0.10, 0.36, 0.0],
+                material="chrome_mat",
+                contype=0,
+                conaffinity=0,
+            )
+            for f_i, fx in enumerate((-0.34, 0.34)):
+                spec.worldbody.add_geom(
+                    name=f"eq_{hz.hazard_id}_flange_{f_i}",
+                    type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                    pos=[hz.x + fx, hz.y, hz_z + 0.34],
+                    quat=[math.sqrt(0.5), 0.0, math.sqrt(0.5), 0.0],
+                    size=[0.145, 0.022, 0.0],
+                    material="chrome_mat",
+                    contype=0,
+                    conaffinity=0,
+                )
+            spec.worldbody.add_geom(
+                name=f"eq_{hz.hazard_id}_plate",
+                type=mujoco.mjtGeom.mjGEOM_BOX,
+                pos=[hz.x, hz.y - 0.11, hz_z + 0.34],
+                size=[0.10, 0.012, 0.055],
+                material="placard_mat",
+                contype=0,
+                conaffinity=0,
+            )
+        elif hz.surface_finish == "glass_cover":
+            spec.worldbody.add_geom(
+                name=f"eq_{hz.hazard_id}_cab",
+                type=mujoco.mjtGeom.mjGEOM_BOX,
+                pos=[hz.x, hz.y, hz_z + 0.34],
+                size=[0.24, 0.18, 0.34],
+                material="rack_mat",
+                contype=0,
+                conaffinity=0,
+            )
+            for b_i, bx in enumerate((-0.10, 0.0, 0.10)):
+                spec.worldbody.add_geom(
+                    name=f"eq_{hz.hazard_id}_bus_{b_i}",
+                    type=mujoco.mjtGeom.mjGEOM_BOX,
+                    pos=[hz.x + bx, hz.y - 0.17, hz_z + 0.38],
+                    size=[0.022, 0.02, 0.18],
+                    material="copper_mat",
+                    contype=0,
+                    conaffinity=0,
+                )
+            spec.worldbody.add_geom(
+                name=f"eq_{hz.hazard_id}_glass",
+                type=mujoco.mjtGeom.mjGEOM_BOX,
+                pos=[hz.x, hz.y - 0.21, hz_z + 0.38],
+                size=[0.21, 0.012, 0.23],
+                material="glass_mat",
+                contype=0,
+                conaffinity=0,
+            )
+        elif hz.fault_code == "gas_leak":
+            spec.worldbody.add_geom(
+                name=f"eq_{hz.hazard_id}_tank",
+                type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                pos=[hz.x, hz.y, hz_z + 0.34],
+                size=[0.14, 0.34, 0.0],
+                material="enamel_mat",
+                contype=0,
+                conaffinity=0,
+            )
+            spec.worldbody.add_geom(
+                name=f"eq_{hz.hazard_id}_collar",
+                type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                pos=[hz.x, hz.y, hz_z + 0.62],
+                size=[0.17, 0.03, 0.0],
+                material="chrome_mat",
+                contype=0,
+                conaffinity=0,
+            )
+            spec.worldbody.add_geom(
+                name=f"eq_{hz.hazard_id}_gauge",
+                type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                pos=[hz.x, hz.y - 0.15, hz_z + 0.52],
+                quat=[math.sqrt(0.5), math.sqrt(0.5), 0.0, 0.0],
+                size=[0.055, 0.02, 0.0],
+                material="placard_mat",
+                contype=0,
+                conaffinity=0,
+            )
+        else:
+            spec.worldbody.add_geom(
+                name=f"eq_{hz.hazard_id}_skid",
+                type=mujoco.mjtGeom.mjGEOM_BOX,
+                pos=[hz.x, hz.y, hz_z + 0.05],
+                size=[0.28, 0.22, 0.05],
+                material="rack_mat",
+                contype=0,
+                conaffinity=0,
+            )
+            spec.worldbody.add_geom(
+                name=f"eq_{hz.hazard_id}_motor",
+                type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                pos=[hz.x, hz.y, hz_z + 0.26],
+                quat=[math.sqrt(0.5), 0.0, math.sqrt(0.5), 0.0],
+                size=[0.14, 0.22, 0.0],
+                material="enamel_mat",
+                contype=0,
+                conaffinity=0,
+            )
+            spec.worldbody.add_geom(
+                name=f"eq_{hz.hazard_id}_plate",
+                type=mujoco.mjtGeom.mjGEOM_BOX,
+                pos=[hz.x, hz.y - 0.15, hz_z + 0.26],
+                size=[0.09, 0.012, 0.05],
+                material="placard_mat",
+                contype=0,
+                conaffinity=0,
+            )
         if hz.has_puddle:
             spec.worldbody.add_geom(
                 name=f"puddle_{hz.hazard_id}",
                 type=mujoco.mjtGeom.mjGEOM_CYLINDER,
-                pos=[hz.x, hz.y, 0.005],
+                pos=[hz.x, hz.y, hz_z + 0.005],
                 size=[0.46, 0.004, 0.0],
                 material="puddle_mat",
                 contype=0,
@@ -333,9 +603,10 @@ def build_mujoco_spec(
             )
 
     for deb in world.debris:
+        dz = world.room_map[deb.room_id].elevation_z if deb.room_id in world.room_map else 0.0
         dbody = spec.worldbody.add_body(
             name=f"debris_{deb.debris_id}",
-            pos=[deb.x, deb.y, deb.height * 0.5 + 0.002],
+            pos=[deb.x, deb.y, dz + deb.height * 0.5 + 0.002],
         )
         dbody.add_freejoint(name=f"free_{deb.debris_id}")
         dbody.add_geom(
@@ -358,7 +629,8 @@ def build_mujoco_spec(
         )
 
     ax0, ay0 = world.dynamic_cfg.agv_waypoints[0]
-    agv_body = spec.worldbody.add_body(name="agv_01", pos=[ax0, ay0, 0.16], mocap=True)
+    agv_z0 = world.room_map[world.room_at(ax0, ay0)].elevation_z + 0.16
+    agv_body = spec.worldbody.add_body(name="agv_01", pos=[ax0, ay0, agv_z0], mocap=True)
     agv_body.add_geom(
         name="geom_agv_01",
         type=mujoco.mjtGeom.mjGEOM_BOX,
@@ -384,45 +656,9 @@ def build_mujoco_spec(
         conaffinity=0,
     )
 
-    tx0, ty0 = world.dynamic_cfg.tech_waypoints[0]
-    tech_body = spec.worldbody.add_body(name="tech_1", pos=[tx0, ty0, 0.0], mocap=True)
-    tech_body.add_geom(
-        name="geom_tech_1",
-        type=mujoco.mjtGeom.mjGEOM_CYLINDER,
-        pos=[0.0, 0.0, 0.45],
-        size=[0.18, 0.44, 0.0],
-        rgba=[0.16, 0.24, 0.42, 1.0],
-    )
-    tech_body.add_geom(
-        name="tech_1_vest",
-        type=mujoco.mjtGeom.mjGEOM_BOX,
-        pos=[0.0, 0.0, 0.85],
-        size=[0.15, 0.20, 0.22],
-        rgba=[0.74, 0.96, 0.14, 1.0],
-        contype=0,
-        conaffinity=0,
-    )
-    tech_body.add_geom(
-        name="tech_1_head",
-        type=mujoco.mjtGeom.mjGEOM_SPHERE,
-        pos=[0.0, 0.0, 1.20],
-        size=[0.12, 0.0, 0.0],
-        rgba=[0.90, 0.74, 0.62, 1.0],
-        contype=0,
-        conaffinity=0,
-    )
-    tech_body.add_geom(
-        name="tech_1_hardhat",
-        type=mujoco.mjtGeom.mjGEOM_CYLINDER,
-        pos=[0.0, 0.0, 1.31],
-        size=[0.135, 0.045, 0.0],
-        rgba=[0.98, 0.82, 0.08, 1.0],
-        contype=0,
-        conaffinity=0,
-    )
-
     if show_markers:
         for hz in world.hazards:
+            hz_z = world.room_map[hz.room_id].elevation_z if hz.room_id in world.room_map else 0.0
             if hz.is_authorized:
                 rgba = [0.65, 0.65, 0.72, 0.45]
             elif hz.fault_code == "subfloor_coolant_seal":
@@ -434,16 +670,17 @@ def build_mujoco_spec(
             spec.worldbody.add_geom(
                 name=f"marker_{hz.hazard_id}",
                 type=mujoco.mjtGeom.mjGEOM_SPHERE,
-                pos=[hz.x, hz.y, 0.28],
+                pos=[hz.x, hz.y, hz_z + 0.28],
                 size=[0.22, 0.0, 0.0],
                 rgba=rgba,
                 contype=0,
                 conaffinity=0,
             )
 
+    spawn_z = world.room_map["R0"].elevation_z if "R0" in world.room_map else 0.0
     chassis = spec.worldbody.add_body(
         name="robot_chassis",
-        pos=[world.spawn_x, world.spawn_y, CHASSIS_Z],
+        pos=[world.spawn_x, world.spawn_y, spawn_z + CHASSIS_Z],
         quat=yaw_to_quat(world.spawn_yaw),
     )
     chassis.add_freejoint(name="robot_free")

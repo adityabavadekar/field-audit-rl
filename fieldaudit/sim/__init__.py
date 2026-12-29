@@ -2,13 +2,15 @@
 
 from fieldaudit.sim.builder import build_mujoco_spec, compile_world
 from fieldaudit.sim.controller import DriveResult, SimController, StepCallback
-from fieldaudit.sim.npcs import DeterministicTechFSM, DynamicEntityManager, NPCBrain
+from fieldaudit.sim.navigator import AutonomousNavigator
+from fieldaudit.sim.npcs import DynamicEntityManager
+from fieldaudit.sim.scene_graph import SemanticSceneGraph
 
 __all__ = [
-    "DeterministicTechFSM",
+    "AutonomousNavigator",
     "DriveResult",
     "DynamicEntityManager",
-    "NPCBrain",
+    "SemanticSceneGraph",
     "SimController",
     "StepCallback",
     "build_mujoco_spec",

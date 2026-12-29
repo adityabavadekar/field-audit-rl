@@ -7,16 +7,27 @@ import json
 import os
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from dotenv import dotenv_values
 from tenacity import RetryCallState, Retrying, retry_if_exception_type, stop_after_attempt
 
-from fieldaudit.agents.backends.resilience import CallPacer
+from fieldaudit.agents.backends.resilience import (
+    CallPacer,
+    CompatFlags,
+    KeyRing,
+    next_pool_start_index,
+    shared_key_pacer,
+)
 from fieldaudit.constants import DOTENV_PATH
+from fieldaudit.logging import get_logger
 from fieldaudit.prompts import TOOL_REFERENCE_HEADER
 from fieldaudit.schemas import openai_tool_schemas
+from fieldaudit.tool_contracts import clip_text
+
+_logger = get_logger("agents.backend")
 
 
 @dataclass(frozen=True)
@@ -60,6 +71,11 @@ class TurnTelemetry:
     cum_cost_usd: float
     thought: str
     action: dict[str, Any]
+    prompt_json: str = ""
+    compacted_turns: int = 0
+    compacted_total: int = 0
+    context_messages: int = 0
+    memory_block: str = ""
 
 
 class LLMBackend(Protocol):
@@ -87,10 +103,10 @@ def _wait_retryable(retry_state: RetryCallState) -> float:
 def run_with_retry(
     max_attempts: int,
     label: str,
-    pacer: CallPacer,
+    pacer: CallPacer | Callable[[], CallPacer],
     fn: Callable[[int], Any],
 ) -> Any:
-    """Execute fn(attempt_index) with pacing and tenacity-managed retries."""
+    """Execute fn(attempt_index) with pacing (supporting dynamic per-key pacers) and tenacity retries."""
     retrying = Retrying(
         stop=stop_after_attempt(max_attempts),
         retry=retry_if_exception_type(RetryableAPIError),
@@ -100,11 +116,69 @@ def run_with_retry(
     try:
         for ctx in retrying:
             with ctx:
-                pacer.wait_turn()
+                active_pacer = pacer() if callable(pacer) else pacer
+                active_pacer.wait_turn()
                 return fn(ctx.retry_state.attempt_number - 1)
     except RetryableAPIError as err:
         raise RuntimeError(f"{label} request failed after {max_attempts} attempts: {err.cause}") from err
     raise RuntimeError(f"{label} request failed after {max_attempts} attempts.")
+
+
+class BaseProviderBackend:
+    """Shared key-ring rotation, per-key RPM pacing, and native/JSON prompt formatting across LLM providers."""
+
+    def __init__(
+        self,
+        pool_name: str,
+        model: str,
+        api_keys: list[str],
+        *,
+        temperature: float = 0.2,
+        rotate_keys: bool = True,
+        use_native_tools: bool = True,
+        min_call_interval_s: float = 0.0,
+        cache_mode: str = "implicit",
+    ) -> None:
+        start_idx = next_pool_start_index(pool_name, len(api_keys)) if rotate_keys else 0
+        self._pool_name = pool_name
+        self._keys = KeyRing(api_keys, rotate=rotate_keys, start_index=start_idx)
+        self._min_interval_s = max(0.0, float(min_call_interval_s))
+        self._pacer = shared_key_pacer(self._keys.current, self._min_interval_s)
+        self._compat = CompatFlags(native_tools=use_native_tools)
+        self._tool_ref = compact_tool_reference()
+
+        self.model = model
+        self.temperature = temperature
+        self.cache_mode = cache_mode
+        self.last_prompt: dict[str, Any] | None = None
+
+    def _effective_system_prompt(self, system_prompt: str) -> str:
+        if self._compat.native_tools:
+            return system_prompt
+        return f"{system_prompt.rstrip()}\n\n{self._tool_ref}"
+
+    def _on_key_rotated(self, new_key: str) -> None:
+        raise NotImplementedError
+
+    def _rotate_key(self, *, mark_bad: bool = False, cooldown_s: float = 0.0) -> tuple[bool, float]:
+        if mark_bad:
+            self._keys.mark_bad()
+        elif cooldown_s > 0.0:
+            self._keys.mark_cooldown(cooldown_s)
+        nxt = self._keys.rotate()
+        if nxt is None:
+            return False, 0.0
+        self._pacer = shared_key_pacer(nxt, self._min_interval_s)
+        self._on_key_rotated(nxt)
+        wait_s = self._keys.current_cooldown_remaining()
+        _logger.warning(
+            "Rotated %s client to key#%d/%d (cooldown_wait=%.1fs).",
+            self._pool_name,
+            self._keys.slot,
+            len(self._keys),
+            wait_s,
+        )
+        return True, wait_s
 
 
 def load_local_api_keys(prefixes: tuple[str, ...], dotenv_path: Path = DOTENV_PATH) -> list[str]:
@@ -177,9 +251,10 @@ def extract_json_object(text: str) -> dict[str, Any]:
             return cand
     if candidates:
         return candidates[-1]
-    raise ValueError(f"Could not parse JSON from model response: {cleaned[:160]!r}")
+    raise ValueError(f"Could not parse JSON from model response: {clip_text(cleaned, 160)!r}")
 
 
+@lru_cache(maxsize=1)
 def compact_tool_reference() -> str:
     """Render a compact, single-source-of-truth tool parameter reference from Pydantic schemas."""
     lines = [TOOL_REFERENCE_HEADER]

@@ -108,16 +108,24 @@ def render_eval_header(
     max_steps: int | None = None,
     workers: int | None = None,
     task: str | None = None,
+    suite: str | None = None,
+    fingerprint: str | None = None,
+    factors_str: str | None = None,
     log_path: str | None = None,
 ) -> None:
     """Print a compact, industry-grade RL evaluation header block."""
     console.rule("[bold cyan]FieldAudit-RL Evaluation[/bold cyan]", style="dim cyan")
     console.print(f"  [dim]model[/dim]     [bold]{model}[/bold] [dim](provider={provider})[/dim]")
     parts: list[str] = []
+    if suite:
+        parts.append(f"suite={suite}")
+    if fingerprint:
+        parts.append(f"fingerprint={fingerprint}")
     if total_episodes is not None:
         parts.append(f"episodes={total_episodes}")
-    if seeds_per_tier is not None and seed_start is not None:
-        parts.append(f"seeds={seed_start}..{seed_start + seeds_per_tier - 1}/tier")
+    if seed_start is not None and (total_episodes or seeds_per_tier):
+        n_s = total_episodes if total_episodes is not None else int(seeds_per_tier or 1)
+        parts.append(f"seeds={seed_start}..{seed_start + n_s - 1}")
     if task:
         parts.append(f"task={task}")
     if max_steps is not None:
@@ -126,9 +134,26 @@ def render_eval_header(
         parts.append(f"workers={workers}")
     if parts:
         console.print(f"  [dim]config[/dim]    {'  '.join(parts)}")
+    if factors_str:
+        console.print(f"  [dim]factors[/dim]   {factors_str}")
     if log_path:
         console.print(f"  [dim]log_path[/dim]  [cyan]{log_path}[/cyan]")
     console.rule(style="dim")
+
+
+def _fmt_factors_brief(factors: dict[str, Any] | None) -> str:
+    if not isinstance(factors, dict) or not factors:
+        return ""
+    return (
+        f"map={factors.get('map_knowledge', '?')}  "
+        f"size={factors.get('facility_size', '?')}  "
+        f"batt={factors.get('battery', '?')}  "
+        f"dl={factors.get('mission_deadline', '?')}s  "
+        f"targets={factors.get('inspection_targets', '?')}  "
+        f"fault_p={factors.get('sensor_fault_probability', '?')}  "
+        f"noise={factors.get('document_noise', '?')}  "
+        f"traffic={factors.get('traffic_density', '?')}"
+    )
 
 
 def render_eval_progress(rec: dict[str, Any]) -> None:
@@ -136,7 +161,7 @@ def render_eval_progress(rec: dict[str, Any]) -> None:
     ok_s = "[green]ok[/green]" if rec.get("tool_ok") else "[yellow]warn[/yellow]"
     console.print(
         f"  [dim]live[/dim]     "
-        f"[dim]tier=[/dim]{rec.get('tier')}  [dim]seed=[/dim]{int(rec.get('seed', 0)):02d}  "
+        f"[dim]seed=[/dim]{int(rec.get('seed', 0)):02d}  "
         f"[dim]task=[/dim][cyan]{str(rec.get('task_family', '?')):26s}[/cyan]  "
         f"[dim]step=[/dim]{int(rec.get('step', 0)):02d}/{int(rec.get('max_steps', 0)):02d}  "
         f"[dim]room=[/dim]{rec.get('room', '?')}  "
@@ -151,16 +176,18 @@ def render_eval_progress(rec: dict[str, Any]) -> None:
 def render_eval_episode(rec: dict[str, Any], ep_num: int, total_eps: int | None = None) -> None:
     """Print a clean, fully labeled RL rollout log block (every field explicitly named)."""
     ep_val = f"{ep_num:02d}/{total_eps:02d}" if total_eps else f"{ep_num:02d}"
-    tier = int(rec.get("tier", 0))
     seed = int(rec.get("seed", 0))
     fam = str(rec.get("task_family", "unknown"))
+
+    preset = rec.get("preset")
+    preset_s = f"[dim]preset=[/dim]{preset}  " if preset else ""
 
     if "error" in rec:
         console.print(
             f"[dim]ep=[/dim][bold white]{ep_val}[/bold white]  "
             f"[dim]status=[/dim][bold red]ERROR[/bold red]  "
-            f"[dim]tier=[/dim]{tier}  [dim]seed=[/dim]{seed:02d}  "
-            f"[dim]task=[/dim][cyan]{fam:26s}[/cyan]  [dim]error=[/dim]{str(rec.get('error'))[:110]}"
+            f"{preset_s}[dim]seed=[/dim]{seed:02d}  "
+            f"[dim]task=[/dim][cyan]{fam:26s}[/cyan]  [dim]error=[/dim]{(str(rec.get('error'))[:107].rstrip() + '...') if len(str(rec.get('error'))) > 110 else str(rec.get('error'))}"
         )
         return
 
@@ -179,11 +206,15 @@ def render_eval_episode(rec: dict[str, Any], ep_num: int, total_eps: int | None 
     console.print(
         f"[dim]ep=[/dim][bold white]{ep_val}[/bold white]  "
         f"[dim]status=[/dim]{status}  "
-        f"[dim]tier=[/dim]{tier}  [dim]seed=[/dim]{seed:02d}  "
+        f"{preset_s}[dim]seed=[/dim]{seed:02d}  "
         f"[dim]task=[/dim][cyan]{fam:26s}[/cyan]  "
         f"[dim]reward=[/dim]{_fmt_signed(full_r)} [dim](core={core_r:+.2f})[/dim]  "
         f"[dim]steps=[/dim]{steps:2d}  [dim]time=[/dim]{wall_s:5.1f}s"
     )
+
+    f_str = _fmt_factors_brief(rec.get("factors"))
+    if f_str:
+        console.print(f"          [dim]factors  |[/dim]  {f_str}")
 
     llm = rec.get("llm") or {}
     cache_pct = float(llm.get("overall_cache_hit_rate", 0.0)) * 100.0
@@ -216,31 +247,33 @@ def render_eval_episode(rec: dict[str, Any], ep_num: int, total_eps: int | None 
 
 
 def render_eval_running_metrics(rows: list[dict[str, Any]]) -> None:
-    """Print a single-line RL running-metrics summary followed by a clean blank separator."""
-    present_tiers = sorted({int(r["tier"]) for r in rows if "tier" in r})
+    """Print a single-line RL running-metrics summary (grouped by split if multiple splits exist)."""
+    if not rows:
+        return
+    splits = sorted({str(r.get("split", "eval")) for r in rows})
     segs: list[str] = []
-    for tier in present_tiers:
-        all_rows = [r for r in rows if r.get("tier") == tier]
-        ok_rows = [r for r in all_rows if "error" not in r]
-        n_tot = max(1, len(all_rows))
+    for sp in splits:
+        sub = [r for r in rows if str(r.get("split", "eval")) == sp]
+        ok_rows = [r for r in sub if "error" not in r]
+        n_tot = max(1, len(sub))
         n_ok = len(ok_rows)
         exact = sum(1 for r in ok_rows if r.get("full_exact_pass")) / n_tot * 100.0
         core = sum(1 for r in ok_rows if r.get("core_pass")) / n_tot * 100.0
         rew = (sum(float(r.get("full_reward", 0.0)) for r in ok_rows) / n_ok) if n_ok else 0.0
-        err_s = f", err={len(all_rows) - n_ok}" if len(all_rows) > n_ok else ""
-        segs.append(f"tier_{tier}(n={len(all_rows)}{err_s}): exact={exact:.1f}%  core={core:.1f}%  mean_rew={rew:+.3f}")
-    if segs:
-        console.print(f"          [bold magenta]tally[/bold magenta]    [dim]|[/dim]  {'  |  '.join(segs)}\n")
+        err_s = f", err={len(sub) - n_ok}" if len(sub) > n_ok else ""
+        segs.append(f"{sp}(n={len(sub)}{err_s}): exact={exact:.1f}%  core={core:.1f}%  mean_rew={rew:+.3f}")
+    console.print(f"          [bold magenta]tally[/bold magenta]    [dim]|[/dim]  {'  |  '.join(segs)}\n")
 
 
 def render_eval_summary_table(
     rows: list[dict[str, Any]],
     *,
+    group_by: str = "task_family",
     title: str = "Evaluation Summary (All Attempted Episodes in Denominator)",
-) -> dict[int, float]:
-    """Render one clean final summary table at the end of an eval run and return {tier: core_pass_rate}."""
+) -> dict[str, float]:
+    """Render one clean final summary table grouped by `group_by` and return {group: core_pass_rate}."""
     tbl = Table(title=title, show_header=True, header_style="bold cyan", box=box.SIMPLE_HEAVY)
-    tbl.add_column("tier", style="bold", no_wrap=True)
+    tbl.add_column(group_by, style="bold", no_wrap=True)
     tbl.add_column("n (err)", justify="right", no_wrap=True)
     tbl.add_column("exact_pass", justify="right", no_wrap=True)
     tbl.add_column("core_pass", justify="right", style="bold", no_wrap=True)
@@ -249,10 +282,10 @@ def render_eval_summary_table(
     tbl.add_column("bad_json", justify="right", no_wrap=True)
     tbl.add_column("cache_hit", justify="right", no_wrap=True)
 
-    tier_core: dict[int, float] = {}
-    present_tiers = sorted({int(r["tier"]) for r in rows if "tier" in r})
-    for tier in present_tiers:
-        all_rows = [r for r in rows if r.get("tier") == tier]
+    grp_core: dict[str, float] = {}
+    present_groups = sorted({str(r.get(group_by, "unknown")) for r in rows})
+    for grp in present_groups:
+        all_rows = [r for r in rows if str(r.get(group_by, "unknown")) == grp]
         ok_rows = [r for r in all_rows if "error" not in r]
         n_total = max(1, len(all_rows))
         n_ok = len(ok_rows)
@@ -267,9 +300,9 @@ def render_eval_summary_table(
             if n_ok
             else 0.0
         )
-        tier_core[tier] = core_pass
+        grp_core[grp] = core_pass
         tbl.add_row(
-            f"tier_{tier}",
+            grp,
             f"{len(all_rows)} ({n_err})",
             f"{full_pass * 100:.1f}%",
             f"{core_pass * 100:.1f}%",
@@ -279,16 +312,18 @@ def render_eval_summary_table(
             f"{avg_cache * 100:.1f}%",
         )
 
-    if len(present_tiers) > 1:
-        ok_all = [r for r in rows if "error" not in r]
-        n_all = max(1, len(rows))
-        n_ok_all = len(ok_all)
+    ok_all = [r for r in rows if "error" not in r]
+    n_all = max(1, len(rows))
+    n_ok_all = len(ok_all)
+    overall_core = sum(1 for r in ok_all if r.get("core_pass")) / n_all
+    grp_core["overall"] = overall_core
+    if len(present_groups) > 1:
         tbl.add_section()
         tbl.add_row(
             "overall",
             f"{len(rows)} ({len(rows) - n_ok_all})",
             f"{sum(1 for r in ok_all if r.get('full_exact_pass')) / n_all * 100:.1f}%",
-            f"{sum(1 for r in ok_all if r.get('core_pass')) / n_all * 100:.1f}%",
+            f"{overall_core * 100:.1f}%",
             f"{(sum(float(r.get('full_reward', 0.0)) for r in ok_all) / n_ok_all) if n_ok_all else 0.0:+.3f}",
             f"{(sum(float(r.get('core_reward', 0.0)) for r in ok_all) / n_ok_all) if n_ok_all else 0.0:+.3f}",
             f"{(sum(int(r.get('malformed', 0)) for r in ok_all) / n_ok_all) if n_ok_all else 0.0:.2f}",
@@ -296,4 +331,4 @@ def render_eval_summary_table(
         )
 
     console.print(tbl)
-    return tier_core
+    return grp_core
