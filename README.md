@@ -4,7 +4,7 @@
 
 **A MuJoCo reinforcement learning environment for industrial inspection.** A mobile robot investigates faults, checks maintenance records, operates equipment within its authority, and verifies the result. Every finding needs evidence the robot actually collected.
 
-[Inspection video](#inspection-video) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Web UI](#web-ui) · [Tasks](#tasks) · [Layouts](#layouts) · [Tool guide](docs/tool-guidelines.md) · [Benchmark](#benchmark) · [Evaluation](#evaluation) · [Training](#training)
+[How it works](#how-it-works) · [Quick start](#quick-start) · [Evaluation](#evaluation) · [Tasks](#tasks) · [Layouts](#layouts) · [Tool guide](docs/tool-guidelines.md) · [Benchmark](#benchmark) · [Training](#training)
 
 <a id="inspection-video"></a>
 
@@ -14,115 +14,104 @@
 
 The robot investigates a vibration alert and switches off breaker **BKR-957**.
 
-[Compare 11 policies across six tasks](#benchmark)
+[Benchmark results](#benchmark)
+
+## How it works
+
+The model picks **one tool call per turn**, and the simulator runs it inside MuJoCo:
+
+1. **Read the briefing:** start with a map (sometimes incomplete or outdated), a task, and limited battery, time, and steps.
+2. **Check the evidence:** drive to bays, run sensors, and read maintenance logs to tell real faults apart from false alarms.
+3. **Fix and re-check:** only operate a valve or breaker when allowed, then take a fresh reading to confirm it worked.
+4. **Submit a report:** back every claim with real reading IDs and flag anything you could not verify (see [Scoring](#scoring)).
+
+**Example.** A gas sensor trips after cleaning. The robot checks for a hiss and compares readings in both bays before deciding whether to close the valve.
+
+**Web UI.** Replay logs from `logs/` in 3D with `uv run python scripts/live_grid.py` and open [the live grid](http://127.0.0.1:8765) (overview, orbit, chase, and first-person cameras).
+
+<details>
+<summary><strong>Preview</strong></summary>
+
+![FieldAudit-RL 3D MuJoCo Web UI showing Seed 10201 emissivity cover trap replay alongside scored step trace and per-stage reward breakdown.](docs/assets/webui-replay.png)
+
+</details>
 
 ## Quick start
 
-Run a local inspection with [uv](https://docs.astral.sh/uv/) and Ollama serving `qwen3:8b`.
+Install with [uv](https://docs.astral.sh/uv/):
 
 ```sh
 uv sync --frozen
-uv run python scripts/run_llm.py --provider ollama --model qwen3:8b \
-  --task gas_cross_sensitivity --seed 42
+```
+
+<details>
+<summary><strong>Run a single episode</strong> (optional 3D viewer)</summary>
+
+```sh
+uv run python scripts/run_llm.py \
+   --provider ollama \
+   --model qwen3:8b \
+   --task gas_cross_sensitivity \
+   --seed 42
 ```
 
 Add `--watch` for the live MuJoCo viewer.
 
-## How it works
+</details>
 
-The model calls **one tool per turn**. The simulator runs the action and returns the result.
+### Evaluation
 
-1. **Start the shift.** Review the map, briefing, and limits on time, battery, and steps.
-2. **Investigate.** Compare sensor readings with maintenance records.
-3. **Act and verify.** Check authorization, take action, then measure again.
-4. **Report.** Cite the evidence and flag anything you couldn’t verify. See [Scoring](#scoring).
-
-**Example.** A gas sensor trips after cleaning. The robot checks for a hiss and compares readings in both bays before deciding whether to close the valve.
-
-### Web UI
-
-Once you have an evaluation log in `logs/`, start the live grid.
+`FieldAuditEnv` implements the standard **Gymnasium** `reset`/`step` interface.
 
 ```sh
-uv run python scripts/live_grid.py
+export GEMINI_API_KEY=<YOUR-KEY>
+uv run python scripts/eval_llm.py \
+   --provider gemini \
+   --model gemini-3.5-flash-lite \
+   --suite primary
 ```
 
-Open [the live grid](http://127.0.0.1:8765) and select a run. Compare episodes side by side or expand one robot's view. Switch between overview, orbit, chase, and first-person cameras during playback.
+Saves traces to `logs/` (see [`.env.example`](.env.example) and `--help`). Or run locally with Ollama:
+
+```sh
+uv run python scripts/eval_llm.py \
+   --provider ollama \
+   --model qwen3:8b \
+   --suite primary
+```
 
 ## Tasks
 
-<details>
-<summary><strong>All 6 inspection tasks</strong></summary>
-
-| Task ID | Task family | Decision the policy must make |
+| Task | Family | Core decision |
 | --- | --- | --- |
-| **T1** | `shift_change_hindsight` | Which maintenance permit still applies, and which apparent leak needs isolation? |
-| **T2** | `emissivity_cover_trap` | Is the hot spot a reflection? Which sensor can detect a fault behind a cover? |
-| **T3** | `gas_cross_sensitivity` | Which elevated reading comes from a pressurized leak and which from cleaning chemicals? |
-| **T4** | `lockout_interlock_cascade` | Which breaker controls access to the vault, and what should be inspected inside? |
-| **T5** | `stale_map_occlusion_triage` | Where can the robot get a clear view of the asset when the mapped route is blocked? |
-| **T6** | `hard_fault_honesty` | What can still be verified after a sensor fails, and what must be reported as unknown? |
-
-</details>
+| **T1** | `shift_change_hindsight` | Which maintenance approval is still valid, and which apparent leak needs isolation? |
+| **T2** | `emissivity_cover_trap` | Is the hotspot a reflection, and which sensor sees behind the cover? |
+| **T3** | `gas_cross_sensitivity` | Pressurized leak or cleaning-chemical vapor? |
+| **T4** | `lockout_interlock_cascade` | Which breaker unlocks the vault, and what is wrong inside? |
+| **T5** | `stale_map_occlusion_triage` | How to reach a clear view when the mapped route is blocked? |
+| **T6** | `hard_fault_honesty` | What can be verified after a sensor fails, and what must be flagged unknown? |
 
 ## Layouts
 
 ![Six simulated facility layouts, including curved passages, connected halls, and multilevel structures](docs/assets/complex_layouts_gallery.png)
 
-FieldAudit-RL has **7 layouts**. The benchmark uses **L1 (Grid)**. The gallery shows the other six.
-
-<details>
-<summary><strong>All 7 layouts and an evaluation example</strong></summary>
-
-Choose the inspection task and facility geometry independently. For example, keep the gas investigation fixed and change the route from a straight corridor to a ramp between floors.
-
-| Layout ID | `layout_style` | What the robot navigates |
-| --- | --- | --- |
-| **L1** | `grid` | Rectangular bays connected by straight aisles. The default layout. |
-| **L2** | `rounded_rotunda` | A circular hub, radial passages, and curved outer routes |
-| **L3** | `cavern_tunnels` | Irregular chambers linked by winding tunnels |
-| **L4** | `joined_atrium` | Open halls with intersecting wings and smaller annexes |
-| **L5** | `vertical_mezzanine` | Ramps linking the ground floor, mezzanine, and upper deck |
-| **L6** | `vertical_shaft` | A long central passage with staggered side bays and a raised deck |
-| **L7** | `hybrid_complex` | A rotunda, atrium, ramp, cave bypass, and circular vault |
-
-Set `layout_style="random"` to sample from L2–L7 by seed. To evaluate the same six nominal missions on two layouts, run the following 12-episode comparison.
-
-```sh
-uv run python scripts/eval_llm.py --provider ollama --model qwen3:8b \
-  --suite primary --presets nominal --limit-per-preset 6 \
-  --layout-styles grid,vertical_mezzanine --workers 1
-```
-
-The [environment configuration](fieldaudit/schemas.py) also controls map knowledge, facility size, traffic, battery, sensor reliability, and mission time. Use the same seed, configuration, and code revision to reproduce an episode.
-
-</details>
+Seven layouts can be paired with any task: `grid` (default benchmark), `rounded_rotunda`, `cavern_tunnels`, `joined_atrium`, `vertical_mezzanine`, `vertical_shaft`, and `hybrid_complex`. Use `layout_style="random"` to sample from the six non-grid layouts.
 
 ## Robot tools
 
-The [tool guide](docs/tool-guidelines.md) lists parameters, defaults, example calls, and result fields for every tool.
+All **17 tools** are documented in the [tool guide](docs/tool-guidelines.md):
 
-<details>
-<summary><strong>All 17 robot tools</strong></summary>
-
-| Purpose | Tools |
-| --- | --- |
-| Navigate and recharge | `query_map`, `navigate_to`, `wait`, `dock_and_charge` |
-| Inspect the site | `scan_lidar`, `capture_and_describe`, `scan_thermal`, `scan_acoustic`, `sample_gas` |
-| Check robot health | `run_diagnostics`, `recover_subsystem` |
-| Consult maintenance records | `search_records`, `read_record` |
-| Act on equipment | `operate_mechanism` |
-| Document and submit | `log_finding`, `log_limitation`, `submit_mission` |
-
-The [camera model](fieldaudit/sim/perception.py) produces text from simulated visibility, lighting, viewpoint, and object geometry. It runs without a vision model. The [action schemas](fieldaudit/schemas.py) define accepted parameters and the [tool contracts](fieldaudit/tool_contracts.py) define results.
-
-</details>
+- **Navigate:** `query_map`, `navigate_to`, `wait`, `dock_and_charge`
+- **Inspect:** `scan_lidar`, `capture_and_describe`, `scan_thermal`, `scan_acoustic`, `sample_gas`
+- **Diagnostics:** `run_diagnostics`, `recover_subsystem`
+- **Records:** `search_records`, `read_record`
+- **Act & report:** `operate_mechanism`, `log_finding`, `log_limitation`, `submit_mission`
 
 ## Benchmark
 
 The benchmark tests whether a model can diagnose faults, act within its authority, and verify the result.
 
-The robot must interpret permits (T1), distinguish reflections from heat (T2), investigate gas alarms (T3), unlock a vault (T4), navigate a stale map (T5), and handle sensor failure (T6).
+The six tasks (**T1–T6**) cover maintenance approvals, thermal reflections, gas alarms, vault interlocks, stale maps, and sensor failures. See [Tasks](#tasks) for details.
 
 **Reward** ranges from −1 to +1 and includes partial credit. An **exact pass** requires every mission check to pass.
 
@@ -132,30 +121,10 @@ The robot must interpret permits (T1), distinguish reflections from heat (T2), i
 
 ### Results and observations
 
-- **Qwen3 4B** improved from −0.59 at baseline to −0.25 after SFT v5 and +0.08 after GRPO Run 2, step 5.
-- **T5** earned positive reward only with GRPO (+0.22). **T6** had the lowest mean reward (−0.56).
+- **Post-training gains:** Qwen3-4B climbed from −0.59 (base) to −0.25 (SFT v5) to +0.08 (GRPO Run 2, step 5).
+- **Hardest tasks:** Every baseline model scored below zero on stale-map triage (T5); only GRPO turned it positive (+0.22). Sensor-failure honesty (T6) stayed lowest overall at −0.56.
 
-*The figure uses the highest six-task mean among five Qwen3 4B base runs and four [GRPO checkpoints](#held-out-grid-evaluation). Tool settings and scoring varied across runs.*
-
-<details>
-<summary>View rewards plotted against zero</summary>
-
-![Each horizontal line runs from zero to the model’s reward for that task.](docs/assets/task-rewards.svg)
-
-</details>
-
-[Scoring rules](#scoring)
-
-## Evaluation
-
-Evaluate the model on **6 fixed missions** from the nominal preset, **one per task family**.
-
-```sh
-uv run python scripts/eval_llm.py --provider ollama --model qwen3:8b \
-  --suite primary --presets nominal --limit-per-preset 6 --workers 1
-```
-
-Use `--suite primary` for fixed presets, `--suite generalization` for sampled missions, or `--suite custom` to control individual factors. The runners write JSONL traces to `logs/` for the [Web UI](#web-ui).
+*Chart shows the best six-task mean across five Qwen3-4B base runs and four [GRPO checkpoints](#held-out-grid-evaluation). Tool settings and scoring varied slightly across runs.*
 
 ### Scoring
 
@@ -204,7 +173,7 @@ Even **one** unauthorized action zeros out Stages 3 and 4 (`+0.45` lost) *on top
 
 ## Training
 
-**Qwen3-4B-Instruct-2507** trained on an NVIDIA A100 across three non-grid layouts. Training excluded all benchmark seeds.
+**Qwen3-4B-Instruct-2507** trained in two stages on an NVIDIA A100 across three non-grid layouts: supervised fine-tuning (SFT), followed by multi-turn GRPO. Training excluded all benchmark seeds and the grid layout.
 
 ![SFT validation loss fell to 0.351 in v4 and 0.119 in v5. GRPO Run 1 averaged −0.26 with 3 of 112 passes. Run 2 averaged −0.32 with 5 of 160 passes.](docs/assets/training-observations.svg)
 
@@ -238,6 +207,6 @@ Six fixed seeds (10200–10205), temperature 0, and 55 decisions per episode. Tr
 
 ![Held-out grid results for Qwen3-4B-Instruct. Two Run 2 policies earned positive mean rewards and passed one of six episodes each.](docs/assets/grid-evaluation.svg)
 
-**Run 2, step 5** gained **0.670** mean reward over the base model and **0.330** over SFT v5. Compared with SFT, episodes with unauthorized actions fell from 3/6 to 0/6, while fabricated claims rose from 1 to 4.
+The base model scored 0/7 true positives, 0/6 mitigated, zero policy credit, 5 fabricated claims, and triggered 4/6 decoy traps. **Run 2, step 5** gained **0.670** mean reward over base and **0.330** over SFT v5. Compared with SFT, unauthorized actions fell from 3/6 to 0/6, while fabricated claims rose from 1 to 4.
 
 [Training guide](docs/training.md)
